@@ -1,20 +1,21 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, Tray, Menu, clipboard, nativeImage, shell } from 'electron';
 import { startServer } from '../server/index.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ICON_PATH = path.join(__dirname, 'icon.png');
 
 let mainWindow = null;
 let tray = null;
 let serverInstance = null;
 let isQuitting = false;
 
-// Clean 16x16 dark-navy cyan globe icon (embedded SVG -> Data URL, zero external asset errors)
-const TRAY_SVG = `data:image/svg+xml;base64,${Buffer.from(
-  `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect width="32" height="32" rx="8" fill="#16213e"/>
-    <circle cx="16" cy="16" r="10" fill="none" stroke="#4fc3f7" stroke-width="2.4"/>
-    <ellipse cx="16" cy="16" rx="4.5" ry="10" fill="none" stroke="#7c4dff" stroke-width="2"/>
-    <line x1="6" y1="16" x2="26" y2="16" stroke="#4fc3f7" stroke-width="2"/>
-  </svg>`
-).toString('base64')}`;
+function loadAppIcon(size = 0) {
+  const img = nativeImage.createFromPath(ICON_PATH);
+  return size > 0 ? img.resize({ width: size, height: size }) : img;
+}
 
 function createMainWindow(url) {
   mainWindow = new BrowserWindow({
@@ -25,7 +26,7 @@ function createMainWindow(url) {
     title: 'Global File Manager',
     backgroundColor: '#0f0f0f',
     autoHideMenuBar: true,
-    icon: nativeImage.createFromDataURL(TRAY_SVG),
+    icon: loadAppIcon(),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false
@@ -86,7 +87,7 @@ function buildTrayMenu() {
 }
 
 function createTray() {
-  const icon = nativeImage.createFromDataURL(TRAY_SVG).resize({ width: 18, height: 18 });
+  const icon = loadAppIcon(16);
   tray = new Tray(icon);
   tray.setToolTip('Global File Manager — Running on Wi-Fi');
   tray.setContextMenu(buildTrayMenu());

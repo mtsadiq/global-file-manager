@@ -15,6 +15,7 @@
   "build": {
     "appId": "com.globalfilemanager.app",
     "productName": "Global File Manager",
+    "icon": "src/desktop/icon.png",
     "directories": {
       "output": "dist"
     },

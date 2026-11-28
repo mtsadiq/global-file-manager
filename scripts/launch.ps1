@@ -1,4 +1,4 @@
-﻿<#
+<#
   Global File Manager — Smart First-Run Launcher (Windows PowerShell)
   Usage (Chris Titus style): irm https://raw.githubusercontent.com/mtsadiq/global-file-manager/main/scripts/launch.ps1 | iex
 #>
