@@ -4,6 +4,7 @@ const state = {
   auth: { pinEnabled: true, authenticated: false, isLocal: false, pin: '' },
   server: null,
   peers: [],
+  ftpServers: [],
   toolsMachineId: 'local',
   drives: [],
   shortcuts: [],
@@ -129,13 +130,15 @@ async function saveFirstRunPin() {
 }
 
 async function loadDrivesAndInitPanes() {
-  const [data, peerData] = await Promise.all([
+  const [data, peerData, ftpData] = await Promise.all([
     api('/api/drives'),
-    api('/api/peers').catch(() => ({ peers: [] }))
+    api('/api/peers').catch(() => ({ peers: [] })),
+    api('/api/ftp/connections').catch(() => ({ connections: [] }))
   ]);
   state.drives = data.drives || [];
   state.shortcuts = data.shortcuts || [];
   state.peers = peerData.peers || [];
+  state.ftpServers = ftpData.connections || [];
   state.peerCache.set('local', data);
   updateToolsStorageBanner(data);
 
@@ -182,15 +185,20 @@ async function loadPaneDirectory(paneId) {
   const pane = state.panes[paneId - 1];
   if (!pane || !pane.path) return;
   try {
-    const prefix = apiPrefix(pane.machineId);
-    const data = await api(`${prefix}/api/files?path=${encodeURIComponent(pane.path)}`);
+    let data;
+    if (pane.source === 'ftp') {
+      data = await api(`/api/ftp/${encodeURIComponent(pane.machineId)}/files?path=${encodeURIComponent(pane.path)}`);
+    } else {
+      const prefix = apiPrefix(pane.machineId);
+      data = await api(`${prefix}/api/files?path=${encodeURIComponent(pane.path)}`);
+    }
     pane.path = data.path;
     pane.parent = data.parent;
     pane.entries = data.entries || [];
     pane.tabs[pane.activeTabIdx] = data.path;
     pane.selectedPaths.clear();
     renderPanes();
-    fetchFolderSizesInBackground(paneId, pane.entries);
+    if (pane.source !== 'ftp') fetchFolderSizesInBackground(paneId, pane.entries);
   } catch (err) {
     notify(`Pane ${paneId}: ${err.message}`, true);
   }
@@ -341,7 +349,9 @@ function renderPanes() {
     const pairedPeers = state.peers.filter(pr => pr.paired);
     const machineOptions = `<option value="local" ${p.machineId === 'local' ? 'selected' : ''}>💻 ${esc(state.server?.hostname || 'This PC')}</option>` +
       pairedPeers.map(pr => `<option value="${esc(pr.id)}" ${p.machineId === pr.id ? 'selected' : ''}>${pr.platform === 'darwin' ? '🍏' : '💻'} ${esc(pr.hostname)} (${esc(pr.ip)})</option>`).join('') +
-      `<option value="__pair__">➕ Pair Machine...</option>`;
+      state.ftpServers.map(f => `<option value="ftp:${esc(f.id)}" ${p.source === 'ftp' && p.machineId === f.id ? 'selected' : ''}>🌐 ${esc(f.name)}</option>`).join('') +
+      `<option value="__pair__">➕ Pair Mac / PC...</option>` +
+      `<option value="__ftp__">🌐 + Connect FTP / SFTP...</option>`;
 
     const drivesHtml = paneDrives.map(d => {
       const label = d.mount.replace(/\\$/, '') || '/';
@@ -668,7 +678,23 @@ async function transferSelected(mode, explicitPaths = null, overwrite = false) {
   if (paths.length === 0) return notify('Select at least one file or folder first', true);
 
   try {
-    if (srcPane.machineId !== dstPane.machineId) {
+    if (srcPane.source === 'ftp' && dstPane.machineId === 'local') {
+      notify(`Downloading ${paths.length} file(s) from FTP/SFTP...`);
+      await api(`/api/ftp/${encodeURIComponent(srcPane.machineId)}/download-to-local`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sources: paths, destinationDir: dstPane.path })
+      });
+      notify(`Downloaded ${paths.length} file(s) from FTP/SFTP → Pane ${dstPane.id}!`);
+    } else if (srcPane.machineId === 'local' && dstPane.source === 'ftp') {
+      notify(`Uploading ${paths.length} file(s) to FTP/SFTP...`);
+      await api(`/api/ftp/${encodeURIComponent(dstPane.machineId)}/upload-from-local`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sources: paths, destinationDir: dstPane.path })
+      });
+      notify(`Uploaded ${paths.length} file(s) → FTP/SFTP Pane ${dstPane.id}!`);
+    } else if (srcPane.machineId !== dstPane.machineId) {
       notify(`Transferring ${paths.length} item(s) across Wi-Fi...`);
       await api('/api/transfer/peer', {
         method: 'POST',
@@ -1590,12 +1616,29 @@ async function selectToolsMachine(machineId) {
   }
 }
 
+let pendingFtpPaneId = 2;
+
 async function switchPaneMachine(paneId, machineId) {
   if (machineId === '__pair__') {
     renderPanes();
     return openMachinesModal();
   }
+  if (machineId === '__ftp__') {
+    pendingFtpPaneId = paneId;
+    renderPanes();
+    document.getElementById('ftpModal').classList.add('open');
+    document.getElementById('ftpHost').focus();
+    return;
+  }
   const pane = getPane(paneId);
+  if (machineId.startsWith('ftp:')) {
+    pane.machineId = machineId.slice(4);
+    pane.source = 'ftp';
+    pane.path = '/';
+    pane.tabs = ['/'];
+    pane.activeTabIdx = 0;
+    return loadPaneDirectory(paneId);
+  }
   pane.machineId = machineId;
   pane.source = machineId === 'local' ? 'local' : 'peer';
   try {
@@ -1609,6 +1652,31 @@ async function switchPaneMachine(paneId, machineId) {
     pane.tabs = [firstMount];
     pane.activeTabIdx = 0;
     await loadPaneDirectory(paneId);
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+async function connectFtpServer() {
+  const protocol = document.getElementById('ftpProto').value;
+  const host = document.getElementById('ftpHost').value.trim();
+  const port = Number(document.getElementById('ftpPort').value) || (protocol === 'sftp' ? 22 : 21);
+  const username = document.getElementById('ftpUser').value.trim();
+  const password = document.getElementById('ftpPass').value;
+  const name = document.getElementById('ftpName').value.trim();
+  if (!host) return notify('Enter an FTP / SFTP host', true);
+  try {
+    notify(`Connecting to ${protocol.toUpperCase()}://${host}...`);
+    const res = await api('/api/ftp/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocol, host, port, username, password, name })
+    });
+    const list = await api('/api/ftp/connections');
+    state.ftpServers = list.connections || [];
+    closeModal('ftpModal');
+    notify(`Connected to ${res.connection.name}!`);
+    await switchPaneMachine(pendingFtpPaneId, `ftp:${res.connection.id}`);
   } catch (err) {
     notify(err.message, true);
   }

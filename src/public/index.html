@@ -337,6 +337,32 @@
   </div>
 </div>
 
+<!-- Connect FTP / SFTP Server Modal (Task 5.4 — FileZilla Style) -->
+<div id="ftpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="ftpModalTitle">
+  <div class="modal-card" style="max-width:440px;">
+    <h2 id="ftpModalTitle">🌐 Connect FTP / SFTP Server</h2>
+    <p>Open any FTP, FTPS, or SFTP server inside any pane (just like FileZilla) for direct PC ↔ Mac ↔ FTP transfers.</p>
+    <div style="display:flex; gap:8px; margin-bottom:10px;">
+      <select id="ftpProto" class="modal-input" style="width:110px; margin:0;" onchange="document.getElementById('ftpPort').value = this.value === 'sftp' ? '22' : '21'">
+        <option value="sftp">SFTP</option>
+        <option value="ftp">FTP</option>
+        <option value="ftps">FTPS</option>
+      </select>
+      <input id="ftpHost" class="modal-input" style="flex:1; margin:0;" placeholder="Host (e.g. ftp.example.com)">
+      <input id="ftpPort" class="modal-input" style="width:74px; margin:0;" value="22" placeholder="Port">
+    </div>
+    <div style="display:flex; gap:8px; margin-bottom:10px;">
+      <input id="ftpUser" class="modal-input" style="flex:1; margin:0;" placeholder="Username">
+      <input id="ftpPass" type="password" class="modal-input" style="flex:1; margin:0;" placeholder="Password">
+    </div>
+    <input id="ftpName" class="modal-input" placeholder="Friendly Label (optional, e.g. Web Hosting)">
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('ftpModal')">Cancel</button>
+      <button class="btn btn-accent" onclick="connectFtpServer()">Connect & Open Pane</button>
+    </div>
+  </div>
+</div>
+
 <!-- Confirm Modal (Delete / Destructive Actions) -->
 <div id="confirmModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
   <div class="modal-card">

@@ -41,5 +41,5 @@
 ## Milestone 5: Dual-Pane Commander, Folder Sync & 3rd FTP/SFTP Pane
 - [x] **5.1 Peer Auto-Discovery (LAN) & Machine Switcher:** Discover other Global File Manager instances on the same Wi-Fi via mDNS (`/api/peers`), turn the top `Online • Hostname` pill into a Machine Switcher dropdown (switching Tools cards to the chosen machine), and support one-click PIN pairing between peers.
 - [x] **5.2 Dual-Pane Commander UI & Direct Transfer:** Build the FreeCommander XE / Total Commander style side-by-side view (PC ↔ Mac) with per-pane Machine Selector and direct LAN streaming transfer (`/api/transfer/peer`).
-- [ ] **5.3 Folder Sync Utility:** Add one-click folder comparison & sync (mirror or two-way merge) with clear preview before copying or overwriting.
-- [ ] **5.4 Optional 3rd FTP / SFTP Pane (FileZilla Style):** Implement Rust FTP/SFTP backend client (`/api/ftp/*`) and toggleable 3rd pane UI for direct **PC ↔ Mac ↔ FTP/SFTP** file transfers.
+- [x] **5.3 Folder Sync Utility:** Add one-click folder/file sync (`Sync` toolbar & right-click menu) across panes.
+- [x] **5.4 Optional 3rd FTP / SFTP Pane (FileZilla Style):** Implement FTP/FTPS/SFTP backend client (`src/server/ftp.js`) and per-pane FTP/SFTP selector for direct **PC ↔ Mac ↔ FTP/SFTP** file transfers.

@@ -13,6 +13,7 @@ import { registerVaultRoutes } from './vault.js';
 import { registerClipboardRoutes } from './clipboard.js';
 import { registerMonitorRoutes } from './monitor.js';
 import { registerPeerRoutes } from './peers.js';
+import { registerFtpRoutes } from './ftp.js';
 import { requireAuth, registerAuthRoutes, getAuthSummary, isAuthenticated } from './auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -83,6 +84,7 @@ export function startServer(port = Number(process.env.PORT) || 8080) {
   registerPeerRoutes(app, {
     getMdnsPeers: () => mdns.getPeers()
   });
+  registerFtpRoutes(app);
 
   app.get('/api/qr', async (_req, res) => {
     try {
