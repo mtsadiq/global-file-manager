@@ -1,0 +1,1084 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Global File Manager — Multi-Pane UI Mockup</title>
+<style>
+  :root {
+    --bg: #0f0f0f;
+    --surface: #1a1a2e;
+    --card: #16213e;
+    --card-hover: #1e2d52;
+    --primary: #4fc3f7;
+    --primary-dim: #0288d1;
+    --purple: #7c4dff;
+    --gradient: linear-gradient(135deg, #4fc3f7, #7c4dff);
+    --text: #e0e0e0;
+    --text-dim: #b0b8c8;
+    --success: #66bb6a;
+    --error: #ef5350;
+    --border: rgba(255, 255, 255, 0.09);
+    --radius: 12px;
+    --shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    line-height: 1.45;
+  }
+
+  button, input, select {
+    font-family: inherit;
+    color: inherit;
+  }
+  button:focus-visible, input:focus-visible, select:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  /* Top Bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    background: rgba(15, 15, 15, 0.94);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .brand-logo {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: var(--gradient);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.05rem;
+    color: #0b0f1a;
+  }
+  .brand h1 {
+    font-size: 1.1rem;
+    font-weight: 700;
+    background: var(--gradient);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    white-space: nowrap;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(102, 187, 106, 0.14);
+    color: var(--success);
+    border: 1px solid rgba(102, 187, 106, 0.3);
+    white-space: nowrap;
+  }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+
+  /* Mode Switcher */
+  .mode-tabs {
+    display: flex;
+    background: var(--surface);
+    padding: 3px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    gap: 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .mode-tabs::-webkit-scrollbar { display: none; }
+  .mode-tab {
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s;
+  }
+  .mode-tab:hover { color: var(--text); }
+  .mode-tab.active { background: var(--card); color: var(--primary); }
+
+  /* Buttons */
+  .btn {
+    padding: 6px 12px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .btn:hover { background: var(--card); border-color: var(--primary-dim); }
+  .btn.active-btn {
+    background: rgba(79, 195, 247, 0.16);
+    border-color: var(--primary);
+    color: var(--primary);
+    font-weight: 600;
+  }
+  .btn-primary {
+    background: var(--primary);
+    color: #0b0f1a;
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .btn-primary:hover { background: #81d4fa; color: #0b0f1a; }
+  .btn-accent {
+    background: var(--gradient);
+    color: #fff;
+    border-color: transparent;
+    font-weight: 600;
+  }
+  .btn-danger {
+    background: transparent;
+    color: var(--error);
+    border-color: rgba(239, 83, 80, 0.45);
+  }
+  .btn-danger:hover { background: var(--error); color: #fff; }
+  .btn-xs { padding: 3px 8px; font-size: 0.74rem; border-radius: 6px; }
+
+  /* Full-width Workspace Container */
+  .workspace-wrap {
+    width: 100%;
+    padding: 12px;
+  }
+  .centered-wrap {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 20px 16px;
+  }
+  .view-section { display: none; }
+  .view-section.active { display: block; }
+
+  /* Unified Action & Layout Bar */
+  .action-bar {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .action-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .layout-label {
+    font-size: 0.74rem;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-right: 4px;
+  }
+  .route-pill {
+    font-size: 0.78rem;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+  }
+  .route-pill strong { color: var(--primary); }
+  .route-pill em { color: var(--success); font-style: normal; font-weight: 600; }
+
+  /* Mobile Pane Switcher (hidden on desktop) */
+  .mobile-pane-bar {
+    display: none;
+    gap: 6px;
+    overflow-x: auto;
+    margin-bottom: 10px;
+    padding-bottom: 4px;
+  }
+
+  /* Multi-Pane Grid Engine */
+  .panes-grid {
+    display: grid;
+    gap: 10px;
+    width: 100%;
+    min-height: calc(100vh - 150px);
+  }
+  .panes-grid.layout-1 { grid-template-columns: 1fr; }
+  .panes-grid.layout-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .panes-grid.layout-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(300px, 1fr));
+  }
+  .panes-grid.layout-6 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(280px, 1fr));
+  }
+
+  /* Individual Pane */
+  .pane {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--primary);
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  .pane.src-mac { border-top-color: var(--success); }
+  .pane.src-ftp { border-top-color: var(--purple); }
+  .pane.is-active {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 1px rgba(79, 195, 247, 0.35), var(--shadow);
+  }
+  .pane.is-target {
+    border-color: rgba(102, 187, 106, 0.55);
+  }
+
+  /* Slim 2-Row Pane Header */
+  .pane-row1 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 10px;
+    background: rgba(0, 0, 0, 0.22);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .pane-left-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .pane-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 6px;
+    border-radius: 4px;
+    text-transform: uppercase;
+  }
+  .pane-badge.active-tag { background: var(--primary); color: #0b0f1a; }
+  .pane-badge.target-tag { background: rgba(102, 187, 106, 0.2); color: var(--success); }
+  .pane-badge.idle-tag { background: rgba(255, 255, 255, 0.08); color: var(--text-dim); }
+
+  .source-select {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 7px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    max-width: 195px;
+  }
+  .drive-bar {
+    display: flex;
+    gap: 3px;
+  }
+  .drive-pill {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 2px 6px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    color: var(--text-dim);
+  }
+  .drive-pill:hover { color: var(--text); border-color: var(--primary-dim); }
+  .drive-pill.current {
+    background: rgba(79, 195, 247, 0.16);
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+
+  /* Row 2: Folder Tabs + Breadcrumb */
+  .pane-row2 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 10px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(22, 33, 62, 0.35);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .pane-row2::-webkit-scrollbar { display: none; }
+  .folder-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .ftab {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: 0.74rem;
+    color: var(--text-dim);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .ftab.active {
+    background: var(--card);
+    border-color: var(--primary-dim);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .pane-path {
+    font-size: 0.75rem;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Pane Body: Optional Tree + File List/Grid */
+  .pane-body {
+    display: flex;
+    flex: 1;
+    min-height: 180px;
+    overflow: hidden;
+  }
+  .pane-tree {
+    width: 155px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--border);
+    padding: 8px;
+    overflow-y: auto;
+    background: rgba(0, 0, 0, 0.15);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .pane-tree.hidden { display: none; }
+  .tree-btn {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 4px 6px;
+    font-size: 0.76rem;
+    color: var(--text);
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tree-btn:hover { background: var(--card); }
+  .tree-btn.active { background: rgba(79, 195, 247, 0.15); color: var(--primary); font-weight: 600; }
+  .tree-indent { padding-left: 16px; }
+
+  .pane-content {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    padding: 6px 8px;
+  }
+
+  /* Details Table (Auto-slims extra columns in 4 & 6 pane modes) */
+  .file-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+  .file-table th {
+    text-align: left;
+    padding: 6px 8px;
+    color: var(--text-dim);
+    font-size: 0.71rem;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .file-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    white-space: nowrap;
+  }
+  .file-row-btn {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 2px 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text);
+    font-size: 0.8rem;
+  }
+  .file-table tr {
+    border: 1px solid transparent;
+  }
+  .file-table tbody tr:hover td { background: var(--card); }
+  .file-table tbody tr.selected td { background: rgba(79, 195, 247, 0.14); }
+  .folder-pill {
+    font-size: 0.72rem;
+    color: var(--primary);
+    background: rgba(79, 195, 247, 0.12);
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-weight: 600;
+  }
+  .dim-col { color: var(--text-dim); font-size: 0.75rem; }
+
+  /* Auto-hide Type & Modified columns in 4-pane & 6-pane modes so Name + Size stay crisp */
+  .panes-grid.layout-4 .col-extra,
+  .panes-grid.layout-6 .col-extra { display: none; }
+  .panes-grid.layout-6 .file-table td { padding: 4px 6px; font-size: 0.76rem; }
+
+  /* Grid View inside Pane */
+  .pane-grid-view {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+    gap: 8px;
+  }
+  .grid-item-btn {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 6px;
+    text-align: center;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .grid-item-btn:hover { background: var(--card); border-color: var(--primary-dim); }
+  .grid-item-btn.selected { background: rgba(79, 195, 247, 0.15); border-color: var(--primary); }
+  .grid-item-btn .gi-icon { font-size: 1.7rem; }
+  .grid-item-btn .gi-name { font-size: 0.74rem; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grid-item-btn .gi-size { font-size: 0.68rem; color: var(--text-dim); }
+
+  /* Slim Bottom Pane Status Bar */
+  .pane-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 10px;
+    background: rgba(0, 0, 0, 0.24);
+    border-top: 1px solid var(--border);
+    font-size: 0.72rem;
+    color: var(--text-dim);
+  }
+  .pane-filter {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 2px 7px;
+    font-size: 0.72rem;
+    width: 110px;
+  }
+
+  /* Tools (Dashboard 4x2 Cards) */
+  .storage-banner {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    margin-bottom: 18px;
+    box-shadow: var(--shadow);
+  }
+  .storage-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 9px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .progress-track { width: 100%; height: 8px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; overflow: hidden; }
+  .progress-fill { height: 100%; width: 59%; background: var(--gradient); border-radius: 999px; }
+
+  .dashboard-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+  }
+  .dash-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 22px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: background 0.18s, border-color 0.18s, transform 0.18s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .dash-card:hover { background: var(--card); border-color: var(--primary-dim); transform: translateY(-2px); box-shadow: var(--shadow); }
+  .dash-card .icon { font-size: 2.2rem; margin-bottom: 8px; }
+  .dash-card .name { font-size: 0.96rem; font-weight: 600; margin-bottom: 4px; color: var(--text); }
+  .dash-card .desc { font-size: 0.8rem; color: var(--text-dim); }
+  .dash-card .badge {
+    margin-top: 10px;
+    font-size: 0.72rem;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(79, 195, 247, 0.12);
+    color: var(--primary);
+  }
+
+  /* PIN Screen & Smart Tray Popover */
+  .pin-wrap, .tray-preview-wrap {
+    max-width: 390px;
+    margin: 30px auto;
+    background: var(--surface);
+    border: 1px solid rgba(79, 195, 247, 0.25);
+    border-radius: 16px;
+    padding: 26px 22px;
+    box-shadow: var(--shadow);
+  }
+  .pin-wrap { text-align: center; }
+  .pin-inputs { display: flex; justify-content: center; gap: 10px; margin: 20px 0; }
+  .pin-box {
+    width: 52px; height: 58px; text-align: center; font-size: 1.5rem; font-weight: 700;
+    border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--primary);
+  }
+  .tray-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  .tray-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .pin-display { font-size: 1.8rem; font-weight: 800; letter-spacing: 0.26em; color: var(--primary); margin: 6px 0; }
+
+  .switch { position: relative; width: 42px; height: 22px; display: inline-block; }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: #333; border-radius: 999px; cursor: pointer; transition: 0.2s; }
+  .slider:before { content: ""; position: absolute; height: 16px; width: 16px; left: 3px; bottom: 3px; background: #fff; border-radius: 50%; transition: 0.2s; }
+  .switch input:checked + .slider { background: var(--primary); }
+  .switch input:checked + .slider:before { transform: translateX(20px); }
+
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--success); color: #0b0f1a; font-weight: 600;
+    padding: 9px 18px; border-radius: 8px; font-size: 0.84rem;
+    display: none; z-index: 999; box-shadow: var(--shadow);
+  }
+  .toast.show { display: block; }
+
+  /* Responsive Rules */
+  @media (max-width: 1024px) {
+    .dashboard-grid { grid-template-columns: repeat(2, 1fr); }
+    .panes-grid.layout-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 767px) {
+    .status-text { display: none; }
+    .dashboard-grid { grid-template-columns: 1fr; }
+    .mobile-pane-bar { display: flex; }
+    .panes-grid.layout-2,
+    .panes-grid.layout-4,
+    .panes-grid.layout-6 {
+      grid-template-columns: 1fr !important;
+      grid-template-rows: auto !important;
+    }
+    .pane { display: none; }
+    .pane.mobile-visible { display: flex; min-height: 420px; }
+    .col-extra { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo" aria-hidden="true">🌐</div>
+    <h1>Global File Manager</h1>
+    <span class="status-pill"><span class="status-dot"></span><span class="status-text">Online • Tanveer-PC</span></span>
+  </div>
+
+  <nav class="mode-tabs" aria-label="Main Navigation">
+    <button class="mode-tab active" onclick="switchSection('workspace', this)">⚡ Workspace</button>
+    <button class="mode-tab" onclick="switchSection('tools', this)">🎛️ Tools (8 Cards)</button>
+    <button class="mode-tab" onclick="switchSection('pin', this)">🔐 PIN Lock</button>
+    <button class="mode-tab" onclick="switchSection('tray', this)">🖥️ Desktop Tray</button>
+  </nav>
+
+  <button class="btn btn-xs" aria-label="Lock workspace with PIN" onclick="switchSection('pin', document.querySelectorAll('.mode-tab')[2])">🔒 Lock</button>
+</header>
+
+<main>
+  <!-- 1. DEFAULT HOMEPAGE: MULTI-PANE WORKSPACE -->
+  <section id="sec-workspace" class="view-section active workspace-wrap">
+    <div class="action-bar">
+      <div class="action-group" role="group" aria-label="Pane Layout Selector">
+        <span class="layout-label">Panes:</span>
+        <button class="btn btn-xs" id="btnL1" onclick="setLayout(1)">1 Pane</button>
+        <button class="btn btn-xs active-btn" id="btnL2" onclick="setLayout(2)">2 Panes (Default)</button>
+        <button class="btn btn-xs" id="btnL4" onclick="setLayout(4)">4 Panes (2×2)</button>
+        <button class="btn btn-xs" id="btnL6" onclick="setLayout(6)">6 Panes (3×2 Max)</button>
+      </div>
+
+      <div class="route-pill" id="routeIndicator">
+        Active: <strong>Pane 1 (PC)</strong> → Target: <em>Pane 2 (MacBook)</em>
+      </div>
+
+      <div class="action-group">
+        <button class="btn btn-xs btn-primary" onclick="runTransfer('Copy')">Copy → Target</button>
+        <button class="btn btn-xs" onclick="runTransfer('Move')">Move</button>
+        <button class="btn btn-xs btn-accent" onclick="runTransfer('Sync')">🔄 Sync Folders</button>
+        <button class="btn btn-xs" onclick="notify('Created new folder in Active Pane')">➕ Folder</button>
+        <button class="btn btn-xs" onclick="notify('Drop or select files to upload to Active Pane')">📤 Upload</button>
+      </div>
+    </div>
+
+    <!-- Mobile 1-Pane Switcher -->
+    <div class="mobile-pane-bar" id="mobilePaneBar" aria-label="Switch active pane on mobile"></div>
+
+    <!-- Dynamic Multi-Pane Container -->
+    <div id="panesGrid" class="panes-grid layout-2"></div>
+  </section>
+
+  <!-- 2. TOOLS VIEW (STORAGE BAR + 8 DASHBOARD CARDS) -->
+  <section id="sec-tools" class="view-section centered-wrap">
+    <div class="storage-banner">
+      <div class="storage-top">
+        <strong>💾 Total Connected Storage (C:\, D:\, MacBook 192.168.18.243)</strong>
+        <span style="color:var(--primary); font-weight:600;">412.5 GB free of 1.0 TB</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill"></div></div>
+    </div>
+
+    <div class="dashboard-grid">
+      <button class="dash-card" onclick="switchSection('workspace', document.querySelectorAll('.mode-tab')[0])">
+        <span class="icon" aria-hidden="true">🗄️</span>
+        <span class="name">Multi-Pane Explorer</span>
+        <span class="desc">Jump back to 1, 2, 4, or 6 pane workspace</span>
+        <span class="badge">PC + Mac + FTP</span>
+      </button>
+      <button class="dash-card" onclick="notify('Opens Image Explorer Gallery + Lightbox')">
+        <span class="icon" aria-hidden="true">🖼️</span>
+        <span class="name">Image Explorer</span>
+        <span class="desc">Fast photo gallery & full-screen lightbox</span>
+        <span class="badge">4,280 Photos</span>
+      </button>
+      <button class="dash-card" onclick="notify('Opens Video Explorer with Instant Streaming')">
+        <span class="icon" aria-hidden="true">🎬</span>
+        <span class="name">Video Explorer</span>
+        <span class="desc">Stream movies & clips right in your browser</span>
+        <span class="badge">142 Videos</span>
+      </button>
+      <button class="dash-card" onclick="notify('Opens Audio Explorer with Inline Player')">
+        <span class="icon" aria-hidden="true">🎵</span>
+        <span class="name">Audio Explorer</span>
+        <span class="desc">Browse & stream music and audio recordings</span>
+        <span class="badge">860 Tracks</span>
+      </button>
+      <button class="dash-card" onclick="notify('Opens Smart Duplicate Cleaner')">
+        <span class="icon" aria-hidden="true">✨</span>
+        <span class="name">Duplicate Cleaner</span>
+        <span class="desc">Find identical files & free up wasted space</span>
+        <span class="badge">Smart Scan</span>
+      </button>
+      <button class="dash-card" onclick="notify('Opens App & Installer Vault')">
+        <span class="icon" aria-hidden="true">📦</span>
+        <span class="name">App / Installer Vault</span>
+        <span class="desc">Store & share .exe, .dmg & .AppImage files</span>
+        <span class="badge">18 Installers</span>
+      </button>
+      <button class="dash-card" onclick="notify('Opens Real-Time Universal Clipboard')">
+        <span class="icon" aria-hidden="true">📋</span>
+        <span class="name">Universal Clipboard</span>
+        <span class="desc">Instant two-way text sync across computers</span>
+        <span class="badge">Live Sync</span>
+      </button>
+      <button class="dash-card" onclick="notify('Opens Live System Monitor')">
+        <span class="icon" aria-hidden="true">📊</span>
+        <span class="name">System Monitor</span>
+        <span class="desc">Live CPU, RAM, battery & drive health</span>
+        <span class="badge">CPU 14% • RAM 48%</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- 3. PIN LOCK SCREEN -->
+  <section id="sec-pin" class="view-section centered-wrap">
+    <div class="pin-wrap">
+      <div class="brand-logo" style="margin:0 auto 12px; width:46px; height:46px; font-size:1.4rem;" aria-hidden="true">🔒</div>
+      <h2 style="margin-bottom:6px;">Global File Manager</h2>
+      <p style="font-size:0.84rem; color:var(--text-dim);">Enter the 4-digit PIN shown in your desktop Tray / Menu Bar to connect.</p>
+      <div class="pin-inputs">
+        <input class="pin-box" maxlength="1" value="4" aria-label="PIN digit 1">
+        <input class="pin-box" maxlength="1" value="8" aria-label="PIN digit 2">
+        <input class="pin-box" maxlength="1" value="2" aria-label="PIN digit 3">
+        <input class="pin-box" maxlength="1" value="9" aria-label="PIN digit 4">
+      </div>
+      <button class="btn btn-primary" style="width:100%; justify-content:center; padding:10px;" onclick="notify('PIN Verified! Opening Dual-Pane Workspace...'); switchSection('workspace', document.querySelectorAll('.mode-tab')[0])">Unlock Workspace</button>
+    </div>
+  </section>
+
+  <!-- 4. SMART DESKTOP TRAY POPOVER -->
+  <section id="sec-tray" class="view-section centered-wrap">
+    <p style="text-align:center; font-size:0.84rem; color:var(--text-dim); margin-bottom:8px;">
+      Compact smart window when you click the icon in your Windows System Tray or macOS Menu Bar:
+    </p>
+    <div class="tray-preview-wrap">
+      <div class="tray-row" style="margin-bottom:12px;">
+        <div style="display:flex; align-items:center; gap:9px;">
+          <div class="brand-logo" style="width:28px; height:28px; font-size:0.9rem;" aria-hidden="true">🌐</div>
+          <strong>Global File Manager</strong>
+        </div>
+        <label class="switch">
+          <input type="checkbox" checked aria-label="Toggle local server on or off" onchange="notify(this.checked ? 'Server Started' : 'Server Paused')">
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="tray-card">
+        <div style="font-size:0.72rem; color:var(--text-dim); margin-bottom:5px;">CONNECT FROM ANY BROWSER</div>
+        <div class="tray-row">
+          <code style="color:var(--primary); font-size:0.88rem;">http://globalfm.local:8080</code>
+          <button class="btn btn-xs" onclick="notify('Copied address to clipboard!')">Copy</button>
+        </div>
+        <div style="font-size:0.74rem; color:var(--text-dim); margin-top:4px;">Peer detected: MacBook Pro (192.168.18.243)</div>
+      </div>
+
+      <div class="tray-card">
+        <div class="tray-row">
+          <span style="font-size:0.8rem; font-weight:600;">🔐 Require 4-Digit PIN</span>
+          <label class="switch">
+            <input type="checkbox" checked aria-label="Require 4-digit PIN to connect" onchange="togglePinCard(this.checked)">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div id="pinCardBody" style="margin-top:8px;">
+          <div class="pin-display" id="trayPinValue">4 8 2 9</div>
+          <div style="display:flex; gap:6px; margin-top:6px;">
+            <button class="btn btn-xs" style="flex:1; justify-content:center;" onclick="regeneratePin()">🔄 New PIN</button>
+            <button class="btn btn-xs" style="flex:1; justify-content:center;" onclick="notify('Opened inline PIN editor')">✏️ Edit</button>
+            <button class="btn btn-xs btn-danger" onclick="notify('All connected browsers logged out!')">Kick All</button>
+          </div>
+        </div>
+      </div>
+
+      <label class="tray-row" style="font-size:0.8rem; color:var(--text-dim); padding:6px 2px; cursor:pointer;">
+        <span>Start automatically with computer</span>
+        <input type="checkbox" checked aria-label="Start automatically with computer">
+      </label>
+
+      <div style="display:flex; gap:8px; margin-top:10px;">
+        <button class="btn btn-primary" style="flex:1; justify-content:center;" onclick="switchSection('workspace', document.querySelectorAll('.mode-tab')[0])">Open in Browser</button>
+        <button class="btn btn-danger" onclick="notify('Quits background app')">Quit</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+  const PANE_PRESETS = [
+    {
+      id: 1, title: 'PC (D:)', source: 'local', sourceLabel: '💻 Tanveer-PC',
+      drives: ['C:', 'D:', 'E:'], currentDrive: 'D:',
+      tabs: ['D:\\00_Projects', 'D:\\Videos_4K'], path: 'D:\\00_Projects',
+      free: '332.1 GB free', showTree: true, view: 'details',
+      files: [
+        { name: 'GlobalFileManager', isDir: true, size: '142.8 MB', type: 'Folder', date: 'Today' },
+        { name: 'Client_Videos_4K', isDir: true, size: '18.4 GB', type: 'Folder', date: 'Yesterday' },
+        { name: 'Launch_Promo.mp4', isDir: false, size: '1.24 GB', type: 'MP4 Video', date: 'Nov 25' },
+        { name: 'GlobalFM_Setup.exe', isDir: false, size: '14.6 MB', type: 'Installer', date: 'Nov 24' },
+        { name: 'Roadmap.pdf', isDir: false, size: '3.8 MB', type: 'PDF Doc', date: 'Nov 20' }
+      ]
+    },
+    {
+      id: 2, title: 'MacBook (192.168.18.243)', source: 'mac', sourceLabel: '🍏 MacBook (192.168.18.243)',
+      drives: ['/', 'Work', 'USB'], currentDrive: 'Work',
+      tabs: ['/Users/Tanveer/Work', '/Downloads'], path: '/Users/Tanveer/Work',
+      free: '218.4 GB free', showTree: false, view: 'details',
+      files: [
+        { name: 'Keynote_Decks', isDir: true, size: '410 MB', type: 'Folder', date: 'Today' },
+        { name: 'iOS_Builds', isDir: true, size: '3.2 GB', type: 'Folder', date: 'Nov 26' },
+        { name: 'GlobalFM_Mac.dmg', isDir: false, size: '14.2 MB', type: 'Disk Image', date: 'Nov 25' },
+        { name: 'Brand_Logo.png', isDir: false, size: '4.6 MB', type: 'PNG Image', date: 'Nov 22' },
+        { name: 'Notes.md', isDir: false, size: '24 KB', type: 'Markdown', date: 'Nov 19' }
+      ]
+    },
+    {
+      id: 3, title: 'SFTP Server', source: 'ftp', sourceLabel: '🌐 sftp://myserver.com',
+      drives: ['public_html', 'backups'], currentDrive: 'public_html',
+      tabs: ['/public_html', '/releases'], path: '/public_html',
+      free: '1.4 TB free', showTree: false, view: 'details',
+      files: [
+        { name: 'releases', isDir: true, size: '620 MB', type: 'Remote Dir', date: 'Today' },
+        { name: 'assets', isDir: true, size: '84 MB', type: 'Remote Dir', date: 'Nov 24' },
+        { name: 'index.html', isDir: false, size: '18 KB', type: 'HTML', date: 'Nov 23' },
+        { name: 'checksums.txt', isDir: false, size: '2 KB', type: 'Text', date: 'Nov 23' }
+      ]
+    },
+    {
+      id: 4, title: 'PC (C:)', source: 'local', sourceLabel: '💻 Tanveer-PC',
+      drives: ['C:', 'D:', 'E:'], currentDrive: 'C:',
+      tabs: ['C:\\Users\\Tanveer', 'C:\\Downloads'], path: 'C:\\Users\\Tanveer\\Downloads',
+      free: '80.4 GB free', showTree: false, view: 'details',
+      files: [
+        { name: 'Installers', isDir: true, size: '1.9 GB', type: 'Folder', date: 'Today' },
+        { name: 'Invoices_2026.zip', isDir: false, size: '42 MB', type: 'ZIP', date: 'Nov 21' },
+        { name: 'Screenshot_01.png', isDir: false, size: '1.8 MB', type: 'PNG', date: 'Nov 20' }
+      ]
+    },
+    {
+      id: 5, title: 'USB Drive (E:)', source: 'local', sourceLabel: '🔌 SanDisk USB (E:)',
+      drives: ['E:'], currentDrive: 'E:',
+      tabs: ['E:\\Backup'], path: 'E:\\Backup',
+      free: '112 GB free', showTree: false, view: 'details',
+      files: [
+        { name: 'Photos_Archive', isDir: true, size: '48.2 GB', type: 'Folder', date: 'Nov 15' },
+        { name: 'Recovery_Key.txt', isDir: false, size: '1 KB', type: 'Text', date: 'Nov 10' }
+      ]
+    },
+    {
+      id: 6, title: 'NAS / FTP #2', source: 'ftp', sourceLabel: '🌐 ftp://nas.local',
+      drives: ['Media', 'Archive'], currentDrive: 'Media',
+      tabs: ['/Media/Movies'], path: '/Media/Movies',
+      free: '4.2 TB free', showTree: false, view: 'details',
+      files: [
+        { name: 'Documentaries', isDir: true, size: '124 GB', type: 'Remote Dir', date: 'Nov 18' },
+        { name: 'Family_Trip.mkv', isDir: false, size: '6.8 GB', type: 'MKV Video', date: 'Nov 12' }
+      ]
+    }
+  ];
+
+  let currentLayout = 2;
+  let activePaneId = 1;
+  let targetPaneId = 2;
+
+  function renderPanes() {
+    const grid = document.getElementById('panesGrid');
+    const mobileBar = document.getElementById('mobilePaneBar');
+    grid.className = 'panes-grid layout-' + currentLayout;
+    grid.innerHTML = '';
+    mobileBar.innerHTML = '';
+
+    const visiblePanes = PANE_PRESETS.slice(0, currentLayout);
+    if (activePaneId > currentLayout) activePaneId = 1;
+    if (targetPaneId > currentLayout || targetPaneId === activePaneId) {
+      targetPaneId = currentLayout > 1 ? (activePaneId === 1 ? 2 : 1) : 1;
+    }
+
+    const activeObj = PANE_PRESETS[activePaneId - 1];
+    const targetObj = PANE_PRESETS[targetPaneId - 1];
+    document.getElementById('routeIndicator').innerHTML = currentLayout === 1
+      ? `Active: <strong>Pane 1 (${activeObj.title})</strong>`
+      : `Active: <strong>Pane ${activeObj.id} (${activeObj.title})</strong> → Target: <em>Pane ${targetObj.id} (${targetObj.title})</em>`;
+
+    visiblePanes.forEach(p => {
+      const isActive = p.id === activePaneId;
+      const isTarget = currentLayout > 1 && p.id === targetPaneId;
+
+      // Mobile Switcher Button
+      const mBtn = document.createElement('button');
+      mBtn.className = 'btn btn-xs' + (isActive ? ' active-btn' : '');
+      mBtn.textContent = `Pane ${p.id}: ${p.title}`;
+      mBtn.onclick = () => selectPane(p.id);
+      mobileBar.appendChild(mBtn);
+
+      const paneEl = document.createElement('article');
+      paneEl.className = `pane src-${p.source}` + (isActive ? ' is-active mobile-visible' : '') + (isTarget ? ' is-target' : '');
+      paneEl.onclick = (e) => {
+        if (e.target.closest('button, select, input')) return;
+        selectPane(p.id);
+      };
+
+      const badgeHtml = isActive
+        ? `<span class="pane-badge active-tag">Active</span>`
+        : (isTarget ? `<span class="pane-badge target-tag">Target</span>` : `<span class="pane-badge idle-tag">Pane ${p.id}</span>`);
+
+      const drivesHtml = p.drives.map(d =>
+        `<button class="drive-pill ${d === p.currentDrive ? 'current' : ''}" onclick="switchDrive(${p.id}, '${d}')">${d}</button>`
+      ).join('');
+
+      const tabsHtml = p.tabs.map((t, idx) =>
+        `<button class="ftab ${idx === 0 ? 'active' : ''}" onclick="notify('Switched tab to ${t.replace(/\\/g, '\\\\')}')">${t}</button>`
+      ).join('') + `<button class="ftab" aria-label="New folder tab" onclick="notify('Opened new folder tab in Pane ${p.id}')">+</button>`;
+
+      const treeVisible = p.showTree;
+      let contentHtml = '';
+      if (p.view === 'details') {
+        const rows = p.files.map((f, idx) => `
+          <tr class="${idx === 0 && isActive ? 'selected' : ''}">
+            <td><button class="file-row-btn" onclick="selectPane(${p.id}); notify('Selected ${f.name}')">${f.isDir ? '📁' : '📄'} <span>${f.name}</span></button></td>
+            <td>${f.isDir ? `<span class="folder-pill">${f.size}</span>` : `<span class="dim-col">${f.size}</span>`}</td>
+            <td class="col-extra dim-col">${f.type}</td>
+            <td class="col-extra dim-col">${f.date}</td>
+          </tr>
+        `).join('');
+        contentHtml = `
+          <table class="file-table">
+            <thead><tr><th>Name ▾</th><th>Size</th><th class="col-extra">Type</th><th class="col-extra">Modified</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>`;
+      } else {
+        const tiles = p.files.map((f, idx) => `
+          <button class="grid-item-btn ${idx === 0 && isActive ? 'selected' : ''}" onclick="selectPane(${p.id}); notify('Selected ${f.name}')">
+            <span class="gi-icon" aria-hidden="true">${f.isDir ? '📁' : '📄'}</span>
+            <span class="gi-name">${f.name}</span>
+            <span class="gi-size">${f.size}</span>
+          </button>
+        `).join('');
+        contentHtml = `<div class="pane-grid-view">${tiles}</div>`;
+      }
+
+      paneEl.innerHTML = `
+        <div class="pane-row1">
+          <div class="pane-left-controls">
+            ${badgeHtml}
+            <select class="source-select" aria-label="Select machine or server for Pane ${p.id}" onchange="changeSource(${p.id}, this.value)">
+              <option value="local" ${p.source === 'local' ? 'selected' : ''}>💻 Tanveer-PC (Local)</option>
+              <option value="mac" ${p.source === 'mac' ? 'selected' : ''}>🍏 MacBook (192.168.18.243)</option>
+              <option value="ftp" ${p.source === 'ftp' ? 'selected' : ''}>🌐 FTP / SFTP Server</option>
+            </select>
+            <div class="drive-bar">${drivesHtml}</div>
+          </div>
+          <div style="display:flex; gap:4px;">
+            <button class="btn btn-xs ${treeVisible ? 'active-btn' : ''}" aria-label="Toggle folder tree" onclick="togglePaneTree(${p.id})">🌲</button>
+            <button class="btn btn-xs ${p.view === 'details' ? 'active-btn' : ''}" aria-label="Details view with sizes" onclick="setPaneView(${p.id}, 'details')">☰</button>
+            <button class="btn btn-xs ${p.view === 'grid' ? 'active-btn' : ''}" aria-label="Grid view" onclick="setPaneView(${p.id}, 'grid')">⊞</button>
+          </div>
+        </div>
+        <div class="pane-row2">
+          <div class="folder-tabs">${tabsHtml}</div>
+          <span class="pane-path">${p.path}</span>
+        </div>
+        <div class="pane-body">
+          <aside class="pane-tree ${treeVisible ? '' : 'hidden'}" aria-label="Folder tree for Pane ${p.id}">
+            <button class="tree-btn active" onclick="notify('Opened root')">📂 ${p.currentDrive}</button>
+            <button class="tree-btn tree-indent" onclick="notify('Opened Projects')">📁 00_Projects</button>
+            <button class="tree-btn tree-indent" onclick="notify('Opened Documents')">📁 Documents</button>
+            <button class="tree-btn tree-indent" onclick="notify('Opened Downloads')">📁 Downloads</button>
+            <button class="tree-btn tree-indent" onclick="notify('Opened Videos')">📁 Videos_4K</button>
+          </aside>
+          <div class="pane-content">${contentHtml}</div>
+        </div>
+        <div class="pane-footer">
+          <span>${p.files.length} items • ${p.free}</span>
+          <input class="pane-filter" type="search" placeholder="Filter..." aria-label="Filter files in Pane ${p.id}">
+        </div>
+      `;
+      grid.appendChild(paneEl);
+    });
+  }
+
+  function setLayout(count) {
+    currentLayout = count;
+    [1, 2, 4, 6].forEach(n => {
+      document.getElementById('btnL' + n).classList.toggle('active-btn', n === count);
+    });
+    // Auto-collapse trees in 4 & 6 pane modes for clean breathing room
+    if (count >= 4) {
+      PANE_PRESETS.forEach(p => p.showTree = false);
+    }
+    renderPanes();
+    notify(`Switched to ${count}-Pane Layout`);
+  }
+
+  function selectPane(id) {
+    if (id !== activePaneId) {
+      targetPaneId = activePaneId;
+      activePaneId = id;
+      renderPanes();
+    }
+  }
+
+  function togglePaneTree(id) {
+    const p = PANE_PRESETS[id - 1];
+    p.showTree = !p.showTree;
+    renderPanes();
+  }
+
+  function setPaneView(id, mode) {
+    PANE_PRESETS[id - 1].view = mode;
+    renderPanes();
+  }
+
+  function switchDrive(id, drive) {
+    const p = PANE_PRESETS[id - 1];
+    p.currentDrive = drive;
+    p.path = drive + '\\';
+    renderPanes();
+    notify(`Pane ${id} switched to ${drive}`);
+  }
+
+  function changeSource(id, src) {
+    const p = PANE_PRESETS[id - 1];
+    p.source = src;
+    p.title = src === 'local' ? 'PC (Local)' : (src === 'mac' ? 'MacBook (192.168.18.243)' : 'SFTP Server');
+    renderPanes();
+    notify(`Pane ${id} connected to ${p.title}`);
+  }
+
+  function runTransfer(action) {
+    const a = PANE_PRESETS[activePaneId - 1];
+    const t = PANE_PRESETS[targetPaneId - 1];
+    notify(`${action}: Pane ${a.id} (${a.title}) → Pane ${t.id} (${t.title})`);
+  }
+
+  function switchSection(name, btn) {
+    document.querySelectorAll('.view-section').forEach(s => s.classList.remove('active'));
+    document.getElementById('sec-' + name).classList.add('active');
+    document.querySelectorAll('.mode-tab').forEach(t => t.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+  }
+
+  function togglePinCard(enabled) {
+    document.getElementById('pinCardBody').style.opacity = enabled ? '1' : '0.35';
+    notify(enabled ? 'PIN Protection Enabled' : 'PIN Protection Disabled');
+  }
+
+  function regeneratePin() {
+    const pin = String(Math.floor(1000 + Math.random() * 9000));
+    document.getElementById('trayPinValue').textContent = pin.split('').join(' ');
+    notify('Generated new PIN: ' + pin);
+  }
+
+  let toastTimer;
+  function notify(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
+  }
+
+  // Initial Dual-Pane Render
+  renderPanes();
+</script>
+</body>
+</html>

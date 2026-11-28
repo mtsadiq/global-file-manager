@@ -1,0 +1,228 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { resolveSafePath } from './drives.js';
+
+const DATA_DIR = process.env.GFM_DATA_DIR || path.join(os.homedir(), '.global-file-manager');
+const PEERS_PATH = path.join(DATA_DIR, 'peers.json');
+
+function loadPairedPeers() {
+  try {
+    if (fs.existsSync(PEERS_PATH)) {
+      const list = JSON.parse(fs.readFileSync(PEERS_PATH, 'utf8'));
+      if (Array.isArray(list)) return list;
+    }
+  } catch {}
+  return [];
+}
+
+function savePairedPeers(list) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(PEERS_PATH, JSON.stringify(list, null, 2), 'utf8');
+}
+
+let pairedPeers = loadPairedPeers();
+
+function peerIdFor(ip, port) {
+  return `${ip.replace(/[^a-zA-Z0-9.-]/g, '_')}_${port}`;
+}
+
+function getPeerById(id) {
+  return pairedPeers.find((p) => p.id === id) || null;
+}
+
+export function registerPeerRoutes(app, { getMdnsPeers }) {
+  // 1. List paired + mDNS auto-discovered peers
+  app.get('/api/peers', (_req, res) => {
+    const map = new Map();
+
+    for (const p of pairedPeers) {
+      map.set(p.id, {
+        id: p.id,
+        hostname: p.hostname,
+        ip: p.ip,
+        port: p.port,
+        platform: p.platform,
+        url: p.url,
+        paired: true
+      });
+    }
+
+    for (const d of getMdnsPeers()) {
+      const id = peerIdFor(d.ip, d.port);
+      if (!map.has(id)) {
+        map.set(id, {
+          id,
+          hostname: d.hostname,
+          ip: d.ip,
+          port: d.port,
+          platform: d.platform,
+          url: d.url,
+          paired: false
+        });
+      }
+    }
+
+    res.json({ peers: Array.from(map.values()) });
+  });
+
+  // 2. Pair with another Global File Manager machine via IP + Port + 4-digit PIN
+  app.post('/api/peers/pair', async (req, res) => {
+    try {
+      const ip = String(req.body?.ip || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+      const port = Number(req.body?.port) || 8080;
+      const pin = String(req.body?.pin || '').trim();
+      if (!ip) return res.status(400).json({ error: 'IP address is required' });
+
+      const baseUrl = `http://${ip}:${port}`;
+      const healthRes = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(5000) });
+      if (!healthRes.ok) {
+        return res.status(502).json({ error: `Could not reach Global File Manager at ${baseUrl}` });
+      }
+      const health = await healthRes.json();
+
+      const authRes = await fetch(`${baseUrl}/api/auth/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin }),
+        signal: AbortSignal.timeout(5000)
+      });
+      const authData = await authRes.json().catch(() => ({}));
+      if (!authRes.ok) {
+        return res.status(401).json({ error: authData.error || 'Incorrect PIN on remote machine' });
+      }
+
+      const id = peerIdFor(ip, port);
+      const record = {
+        id,
+        hostname: health.hostname || ip,
+        ip,
+        port,
+        platform: health.platform || 'unknown',
+        url: baseUrl,
+        token: authData.token
+      };
+
+      pairedPeers = pairedPeers.filter((p) => p.id !== id);
+      pairedPeers.push(record);
+      savePairedPeers(pairedPeers);
+
+      res.json({
+        status: 'ok',
+        peer: { id: record.id, hostname: record.hostname, ip: record.ip, port: record.port, platform: record.platform, url: record.url, paired: true }
+      });
+    } catch (err) {
+      res.status(502).json({ error: `Connection failed: ${err.message}` });
+    }
+  });
+
+  // 3. Remove a paired peer
+  app.delete('/api/peers/:id', (req, res) => {
+    pairedPeers = pairedPeers.filter((p) => p.id !== req.params.id);
+    savePairedPeers(pairedPeers);
+    res.json({ status: 'ok' });
+  });
+
+  // 4. Transparent Peer Proxy (/api/peer-proxy/:id/api/...)
+  app.all('/api/peer-proxy/:id/{*rest}', async (req, res) => {
+    const peer = getPeerById(req.params.id);
+    if (!peer) return res.status(404).json({ error: 'Peer machine not paired' });
+
+    try {
+      const subPath = req.originalUrl.replace(`/api/peer-proxy/${encodeURIComponent(req.params.id)}`, '');
+      const targetUrl = `${peer.url}${subPath}`;
+      const headers = { 'x-gfm-token': peer.token };
+      if (req.headers['content-type']) headers['content-type'] = req.headers['content-type'];
+      if (req.headers['range']) headers['range'] = req.headers['range'];
+
+      const fetchOpts = { method: req.method, headers, signal: AbortSignal.timeout(30_000) };
+      if (!['GET', 'HEAD'].includes(req.method)) {
+        if (req.headers['content-type']?.includes('application/json')) {
+          fetchOpts.body = JSON.stringify(req.body || {});
+        } else {
+          fetchOpts.body = req;
+          fetchOpts.duplex = 'half';
+        }
+      }
+
+      const upstream = await fetch(targetUrl, fetchOpts);
+      res.status(upstream.status);
+      upstream.headers.forEach((val, key) => {
+        if (!['transfer-encoding', 'connection', 'content-encoding'].includes(key.toLowerCase())) {
+          res.setHeader(key, val);
+        }
+      });
+
+      if (upstream.body) {
+        await pipeline(Readable.fromWeb(upstream.body), res);
+      } else {
+        res.end();
+      }
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(502).json({ error: `Peer unreachable: ${err.message}` });
+      }
+    }
+  });
+
+  // 5. Direct Cross-Machine File Transfer (Local <-> Peer)
+  app.post('/api/transfer/peer', async (req, res) => {
+    try {
+      const { fromPeerId = 'local', toPeerId = 'local', sources = [], destinationDir } = req.body || {};
+      if (!Array.isArray(sources) || !sources.length) {
+        return res.status(400).json({ error: 'No source files selected' });
+      }
+
+      const transferred = [];
+
+      if (fromPeerId === 'local' && toPeerId !== 'local') {
+        // Local PC -> Remote Peer
+        const peer = getPeerById(toPeerId);
+        if (!peer) return res.status(404).json({ error: 'Target peer not paired' });
+
+        for (const rawSrc of sources) {
+          const src = resolveSafePath(rawSrc);
+          const st = await fsp.stat(src);
+          if (st.isDirectory()) {
+            return res.status(400).json({ error: 'Cross-machine folder transfer: please select files (or ZIP folder first)' });
+          }
+          const buf = await fsp.readFile(src);
+          const fd = new FormData();
+          fd.append('files', new Blob([buf]), path.basename(src));
+          const upRes = await fetch(`${peer.url}/api/upload?path=${encodeURIComponent(destinationDir)}`, {
+            method: 'POST',
+            headers: { 'x-gfm-token': peer.token },
+            body: fd
+          });
+          if (!upRes.ok) throw new Error(`Remote upload failed (${upRes.status})`);
+          transferred.push(path.basename(src));
+        }
+      } else if (fromPeerId !== 'local' && toPeerId === 'local') {
+        // Remote Peer -> Local PC
+        const peer = getPeerById(fromPeerId);
+        if (!peer) return res.status(404).json({ error: 'Source peer not paired' });
+        const destDir = resolveSafePath(destinationDir);
+
+        for (const remoteSrc of sources) {
+          const dlRes = await fetch(`${peer.url}/api/download?path=${encodeURIComponent(remoteSrc)}`, {
+            headers: { 'x-gfm-token': peer.token }
+          });
+          if (!dlRes.ok || !dlRes.body) throw new Error(`Remote download failed (${dlRes.status})`);
+          const fileName = remoteSrc.split(/[\\/]/).filter(Boolean).pop() || 'transferred_file';
+          const outPath = path.join(destDir, fileName);
+          await pipeline(Readable.fromWeb(dlRes.body), fs.createWriteStream(outPath));
+          transferred.push(fileName);
+        }
+      } else {
+        return res.status(400).json({ error: 'Use /api/copy for local-to-local transfers' });
+      }
+
+      res.json({ status: 'ok', count: transferred.length, transferred });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+}

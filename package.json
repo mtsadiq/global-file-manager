@@ -1,0 +1,75 @@
+{
+  "name": "global-file-manager",
+  "version": "0.1.0",
+  "description": "Open-source cross-platform multi-pane local network & FTP/SFTP file manager for Windows, macOS, Linux, and mobile browsers.",
+  "type": "module",
+  "main": "src/desktop/main.js",
+  "scripts": {
+    "start": "node src/server/index.js",
+    "dev": "node --watch src/server/index.js",
+    "desktop": "electron src/desktop/main.js",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux"
+  },
+  "build": {
+    "appId": "com.globalfilemanager.app",
+    "productName": "Global File Manager",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["arm64", "x64"]
+        }
+      ]
+    },
+    "linux": {
+      "category": "Utility",
+      "target": ["AppImage", "deb"]
+    }
+  },
+  "keywords": [
+    "file-manager",
+    "lan",
+    "wifi",
+    "dual-pane",
+    "cross-platform",
+    "ftp",
+    "sftp"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "archiver": "^7.0.1",
+    "bonjour-service": "^1.3.0",
+    "clipboardy": "^4.0.0",
+    "express": "^5.1.0",
+    "multer": "^2.0.0",
+    "qrcode": "^1.5.4",
+    "systeminformation": "^5.27.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  }
+}

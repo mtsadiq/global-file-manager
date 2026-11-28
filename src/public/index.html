@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Global File Manager</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo" aria-hidden="true">🌐</div>
+    <h1>Global File Manager</h1>
+    <button class="status-pill" id="btnMachineSwitcher" style="cursor:pointer;" title="Switch online machine or pair your MacBook / PC" onclick="openMachinesModal()">
+      <span class="status-dot"></span><span class="status-text" id="hostStatus">Connecting...</span> ▾
+    </button>
+  </div>
+
+  <nav class="mode-tabs" aria-label="Main Navigation">
+    <button class="mode-tab active" id="tabWorkspace" onclick="switchSection('workspace')">⚡ Workspace</button>
+    <button class="mode-tab" id="tabTools" onclick="switchSection('tools')">🎛️ Tools (8 Cards)</button>
+  </nav>
+
+  <div class="topbar-right">
+    <button class="btn btn-xs" id="btnPinSettings" style="display:none;" title="View 4-digit PIN, QR Code & Wi-Fi security settings" onclick="openPinSettingsModal()">🔐 PIN & QR</button>
+    <button class="btn btn-xs" id="btnLogout" style="display:none;" title="Lock workspace and require PIN" onclick="logoutSession()">🔒 Lock</button>
+  </div>
+</header>
+
+<main>
+  <!-- 1. DEFAULT HOMEPAGE: MULTI-PANE WORKSPACE -->
+  <section id="sec-workspace" class="view-section active workspace-wrap">
+    <div class="action-bar">
+      <div class="action-group" role="group" aria-label="Pane Layout Selector">
+        <span class="layout-label">Panes:</span>
+        <button class="btn btn-xs" id="btnL1" title="Single Pane View" onclick="setLayout(1)">1 Pane</button>
+        <button class="btn btn-xs active-btn" id="btnL2" title="Dual-Pane View (Left & Right)" onclick="setLayout(2)">2 Panes</button>
+        <button class="btn btn-xs" id="btnL4" title="4-Pane Grid (2 Left, 2 Right)" onclick="setLayout(4)">4 Panes (2×2)</button>
+        <button class="btn btn-xs" id="btnL6" title="6-Pane Grid (3 Columns × 2 Rows)" onclick="setLayout(6)">6 Panes (3×2)</button>
+      </div>
+
+      <div class="route-pill" id="routeIndicator">Loading drives...</div>
+
+      <div class="action-group">
+        <button class="btn btn-xs btn-primary" id="btnCopyTarget" onclick="transferSelected('copy')" title="Copy selected items to Target Pane (F5)">Copy → Target</button>
+        <button class="btn btn-xs" id="btnMoveTarget" onclick="transferSelected('move')" title="Move selected items to Target Pane (F6)">Move</button>
+        <button class="btn btn-xs btn-accent" id="btnSyncTarget" onclick="syncSelectedToTarget()" title="Sync selected items to Target Pane">🔄 Sync</button>
+        <button class="btn btn-xs" onclick="promptNewFolder()" title="Create new folder in Active Pane (F7)">➕ Folder</button>
+        <button class="btn btn-xs" onclick="triggerUpload()" title="Upload files into Active Pane">📤 Upload</button>
+        <button class="btn btn-xs" id="btnSelectMode" onclick="toggleSelectMode()" title="Toggle multi-select checkboxes">☑ Select</button>
+        <button class="btn btn-xs" id="btnSelectAll" onclick="selectAllInActivePane()" title="Select all items in Active Pane">All</button>
+        <button class="btn btn-xs" id="btnZipSelected" onclick="downloadSelectedZip()" disabled title="Download selected items as ZIP">📦 ZIP</button>
+        <button class="btn btn-xs btn-danger" id="btnDeleteSelected" onclick="deleteSelectedInActivePane()" disabled title="Delete selected items (Delete)">🗑️</button>
+        <button class="btn btn-xs" onclick="refreshAllPanes()" aria-label="Refresh all panes" title="Refresh all panes">🔄</button>
+      </div>
+    </div>
+
+    <!-- Live Upload Progress Bar -->
+    <div id="uploadProgressBar" class="upload-progress-bar" role="status" aria-live="polite">
+      <div class="upload-progress-meta">
+        <span id="uploadProgressLabel">Uploading files...</span>
+        <span id="uploadProgressPct">0%</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="uploadProgressFill"></div></div>
+    </div>
+
+    <input type="file" id="hiddenUploadInput" multiple style="display:none;">
+    <div class="mobile-pane-bar" id="mobilePaneBar" aria-label="Switch active pane on mobile"></div>
+    <div id="panesGrid" class="panes-grid layout-2"></div>
+  </section>
+
+  <!-- 2. TOOLS VIEW (STORAGE BAR + 8 CARDS) -->
+  <section id="sec-tools" class="view-section centered-wrap">
+    <div class="storage-banner">
+      <div class="storage-top">
+        <strong id="storageHeadline">💾 Total Connected Storage</strong>
+        <span id="storageStats" style="color:var(--primary); font-weight:600;">Loading...</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="storageFill"></div></div>
+    </div>
+
+    <div class="dashboard-grid">
+      <button class="dash-card" onclick="switchSection('workspace')">
+        <span class="icon" aria-hidden="true">🗄️</span>
+        <span class="name">Multi-Pane Explorer</span>
+        <span class="desc">Browse all drives in 1, 2, 4, or 6 panes</span>
+        <span class="badge" id="cardDriveCount">Scanning...</span>
+      </button>
+      <button class="dash-card" onclick="openMediaExplorer('image')">
+        <span class="icon" aria-hidden="true">🖼️</span>
+        <span class="name">Image Explorer</span>
+        <span class="desc">Fast photo gallery & full-screen lightbox</span>
+        <span class="badge">Live Gallery</span>
+      </button>
+      <button class="dash-card" onclick="openMediaExplorer('video')">
+        <span class="icon" aria-hidden="true">🎬</span>
+        <span class="name">Video Explorer</span>
+        <span class="desc">Stream movies & clips right in your browser</span>
+        <span class="badge">Instant Stream</span>
+      </button>
+      <button class="dash-card" onclick="openMediaExplorer('audio')">
+        <span class="icon" aria-hidden="true">🎵</span>
+        <span class="name">Audio Explorer</span>
+        <span class="desc">Browse & stream music and audio recordings</span>
+        <span class="badge">Inline Player</span>
+      </button>
+      <button class="dash-card" onclick="openDuplicateCleaner()">
+        <span class="icon" aria-hidden="true">✨</span>
+        <span class="name">Duplicate Cleaner</span>
+        <span class="desc">Find identical files & free up wasted space</span>
+        <span class="badge">Smart Scan</span>
+      </button>
+      <button class="dash-card" onclick="openVault()">
+        <span class="icon" aria-hidden="true">📦</span>
+        <span class="name">App / Installer Vault</span>
+        <span class="desc">Store & share .exe, .dmg & .AppImage files</span>
+        <span class="badge">Cross-OS Vault</span>
+      </button>
+      <button class="dash-card" onclick="openClipboard()">
+        <span class="icon" aria-hidden="true">📋</span>
+        <span class="name">Universal Clipboard</span>
+        <span class="desc">Instant two-way text sync across computers</span>
+        <span class="badge">Live Sync</span>
+      </button>
+      <button class="dash-card" onclick="openSystemMonitor()">
+        <span class="icon" aria-hidden="true">📊</span>
+        <span class="name">System Monitor</span>
+        <span class="desc">Live CPU, RAM, battery & drive health</span>
+        <span class="badge" id="cardMonitorBadge">Live Stats</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- 3. MEDIA EXPLORER VIEW (IMAGE / VIDEO / AUDIO) -->
+  <section id="sec-media" class="view-section centered-wrap">
+    <div class="media-toolbar">
+      <div class="action-group">
+        <button class="btn btn-xs" onclick="switchSection('tools')">← Back to Tools</button>
+        <strong id="mediaTitle" style="font-size:0.95rem;">Media Explorer</strong>
+        <span id="mediaCount" style="font-size:0.8rem; color:var(--text-dim);"></span>
+      </div>
+      <div class="action-group">
+        <select id="mediaRootSelect" class="btn btn-xs" aria-label="Choose folder or drive to scan" onchange="reloadMediaExplorer()"></select>
+        <input id="mediaSearchInput" class="pane-filter" style="width:180px;" type="search" placeholder="Search media..." aria-label="Search media files" oninput="renderMediaGrid()">
+      </div>
+    </div>
+    <div id="mediaGrid" class="media-grid"></div>
+  </section>
+
+  <!-- 4. DUPLICATE CLEANER VIEW -->
+  <section id="sec-duplicates" class="view-section centered-wrap">
+    <div class="media-toolbar">
+      <div class="action-group">
+        <button class="btn btn-xs" onclick="switchSection('tools')">← Back to Tools</button>
+        <strong style="font-size:0.95rem;">✨ Smart Duplicate Cleaner</strong>
+        <span id="dupSummary" style="font-size:0.8rem; color:var(--primary);"></span>
+      </div>
+      <div class="action-group">
+        <select id="dupRootSelect" class="btn btn-xs" aria-label="Choose folder or drive to scan for duplicates"></select>
+        <button class="btn btn-xs btn-primary" onclick="runDuplicateScan()">🔍 Scan Now</button>
+        <button class="btn btn-xs" id="btnDupAuto" onclick="autoSelectDuplicateExtras()" disabled>✨ Auto-Select Extras</button>
+        <button class="btn btn-xs btn-danger" id="btnDupDelete" onclick="deleteSelectedDuplicates()" disabled>🗑️ Delete Selected</button>
+      </div>
+    </div>
+    <div id="dupContainer"></div>
+  </section>
+
+  <!-- 5. APP / INSTALLER VAULT VIEW -->
+  <section id="sec-vault" class="view-section centered-wrap">
+    <div class="media-toolbar">
+      <div class="action-group">
+        <button class="btn btn-xs" onclick="switchSection('tools')">← Back to Tools</button>
+        <strong style="font-size:0.95rem;">📦 App & Installer Vault</strong>
+        <span id="vaultCount" style="font-size:0.8rem; color:var(--text-dim);"></span>
+      </div>
+      <div class="action-group">
+        <select id="vaultPlatformFilter" class="btn btn-xs" aria-label="Filter installers by platform" onchange="renderVault()">
+          <option value="all">All Platforms</option>
+          <option value="Windows">Windows (.exe / .msi)</option>
+          <option value="macOS">macOS (.dmg / .pkg)</option>
+          <option value="Linux">Linux (.AppImage / .deb)</option>
+        </select>
+        <input id="vaultSearchInput" class="pane-filter" style="width:180px;" type="search" placeholder="Search installers..." aria-label="Search installers" oninput="renderVault()">
+        <button class="btn btn-xs btn-primary" onclick="triggerVaultUpload()">📤 Upload Installer</button>
+      </div>
+    </div>
+    <input type="file" id="hiddenVaultUpload" multiple accept=".exe,.msi,.dmg,.pkg,.AppImage,.deb,.rpm,.zip" style="display:none;">
+    <div id="vaultGrid" class="media-grid"></div>
+  </section>
+
+  <!-- 6. UNIVERSAL CLIPBOARD VIEW -->
+  <section id="sec-clipboard" class="view-section centered-wrap">
+    <div class="media-toolbar">
+      <div class="action-group">
+        <button class="btn btn-xs" onclick="switchSection('tools')">← Back to Tools</button>
+        <strong style="font-size:0.95rem;">📋 Universal Clipboard (Live Two-Way Sync)</strong>
+      </div>
+      <div class="action-group">
+        <button class="btn btn-xs" onclick="pullHostClipboard()">⬇ Pull from Host</button>
+        <button class="btn btn-xs" onclick="copyBoxToBrowser()">📋 Copy Here</button>
+        <button class="btn btn-xs btn-primary" onclick="pushToHostClipboard()">⬆ Send to Host Clipboard</button>
+      </div>
+    </div>
+    <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px; margin-bottom:16px;">
+      <textarea id="clipboardTextarea" rows="7" placeholder="Type or paste text here to send to the host computer, or press Ctrl+C on the host computer to see it appear here live..." style="width:100%; background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:12px; color:var(--text); font-size:0.92rem; resize:vertical;"></textarea>
+    </div>
+    <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px;">
+      <strong style="font-size:0.86rem; color:var(--text-dim); display:block; margin-bottom:10px;">Recent Snippets (Click to copy)</strong>
+      <div id="clipboardHistory" style="display:flex; flex-direction:column; gap:6px;"></div>
+    </div>
+  </section>
+
+  <!-- 7. LIVE SYSTEM MONITOR VIEW -->
+  <section id="sec-monitor" class="view-section centered-wrap">
+    <div class="media-toolbar">
+      <div class="action-group">
+        <button class="btn btn-xs" onclick="switchSection('tools')">← Back to Tools</button>
+        <strong style="font-size:0.95rem;">📊 Live System Monitor</strong>
+      </div>
+      <span id="monUptime" style="font-size:0.8rem; color:var(--text-dim);">Loading...</span>
+    </div>
+    <div id="monitorCards" class="dashboard-grid" style="grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-bottom:16px;"></div>
+    <div id="monitorDrives" class="storage-banner"></div>
+  </section>
+</main>
+
+<!-- Full-Screen Media Lightbox -->
+<div id="lightboxModal" class="lightbox-overlay" role="dialog" aria-modal="true" aria-label="Media preview lightbox">
+  <div class="lightbox-top">
+    <strong id="lightboxTitle" style="font-size:0.95rem;">Preview</strong>
+    <div class="action-group">
+      <a id="lightboxDownload" class="btn btn-xs btn-primary" download>⬇ Download</a>
+      <button class="btn btn-xs" onclick="closeLightbox()" aria-label="Close media preview">✕ Close</button>
+    </div>
+  </div>
+  <button class="lightbox-nav lightbox-prev" id="lbPrev" onclick="stepLightbox(-1)" aria-label="Previous media">❮</button>
+  <div id="lightboxStage" class="lightbox-stage"></div>
+  <button class="lightbox-nav lightbox-next" id="lbNext" onclick="stepLightbox(1)" aria-label="Next media">❯</button>
+</div>
+
+<!-- Right-Click Context Menu -->
+<div id="contextMenu" class="context-menu" role="menu"></div>
+
+<!-- First-Run Welcome & PIN Setup Modal (Localhost Only) -->
+<div id="firstRunPinModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="firstRunTitle">
+  <div class="modal-card" style="text-align:center;">
+    <div class="brand-logo" style="margin:0 auto 12px; width:46px; height:46px; font-size:1.4rem;" aria-hidden="true">🌐</div>
+    <h2 id="firstRunTitle">Welcome to Global File Manager</h2>
+    <p>Choose a 4-digit PIN so your MacBook, PCs, or phones can securely connect to this computer over Wi-Fi.</p>
+    <input id="firstRunPinInput" class="modal-input" maxlength="4" inputmode="numeric" style="text-align:center; font-size:1.5rem; letter-spacing:0.35em; font-weight:700; color:var(--primary);" aria-label="Choose your 4-digit PIN">
+    <label style="display:flex; align-items:center; justify-content:space-between; font-size:0.82rem; color:var(--text-dim); margin-bottom:16px; cursor:pointer;">
+      <span>Require this PIN on Wi-Fi (Recommended)</span>
+      <input type="checkbox" id="firstRunPinToggle" checked>
+    </label>
+    <button class="btn btn-primary" style="width:100%; justify-content:center; padding:10px;" onclick="saveFirstRunPin()">Save PIN & Start</button>
+  </div>
+</div>
+
+<!-- PIN Unlock Overlay (for remote LAN devices) -->
+<div id="pinLockModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="pinLockTitle">
+  <div class="modal-card" style="text-align:center;">
+    <div class="brand-logo" style="margin:0 auto 12px; width:46px; height:46px; font-size:1.4rem;" aria-hidden="true">🔒</div>
+    <h2 id="pinLockTitle">Enter 4-Digit PIN</h2>
+    <p>Enter the PIN shown on the host computer to unlock Global File Manager.</p>
+    <div class="pin-inputs">
+      <input class="pin-box" id="pin0" maxlength="1" inputmode="numeric" aria-label="PIN digit 1">
+      <input class="pin-box" id="pin1" maxlength="1" inputmode="numeric" aria-label="PIN digit 2">
+      <input class="pin-box" id="pin2" maxlength="1" inputmode="numeric" aria-label="PIN digit 3">
+      <input class="pin-box" id="pin3" maxlength="1" inputmode="numeric" aria-label="PIN digit 4">
+    </div>
+    <button class="btn btn-primary" style="width:100%; justify-content:center; padding:10px;" onclick="submitPinUnlock()">Unlock Workspace</button>
+  </div>
+</div>
+
+<!-- Smart PIN & QR Settings Modal (Localhost Only) -->
+<div id="pinSettingsModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="pinSettingsTitle">
+  <div class="modal-card">
+    <h2 id="pinSettingsTitle">🔐 Smart PIN & Quick Connect</h2>
+    <p id="lanUrlText">Connect from MacBook, PC, or Phone:</p>
+    <img id="qrImage" class="qr-preview" alt="QR Code to connect from phone or tablet">
+    <div style="background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; margin:12px 0;">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <span style="font-size:0.84rem; font-weight:600;">Require 4-Digit PIN on Wi-Fi</span>
+        <label class="switch">
+          <input type="checkbox" id="togglePinEnabled" aria-label="Require 4-digit PIN on Wi-Fi" onchange="updatePinSettings({ pinEnabled: this.checked })">
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="pin-display" id="currentPinDisplay">----</div>
+      <div style="display:flex; gap:6px; margin-top:8px;">
+        <button class="btn btn-xs" style="flex:1; justify-content:center;" onclick="updatePinSettings({ regenerate: true })">🔄 New PIN</button>
+        <button class="btn btn-xs" style="flex:1; justify-content:center;" onclick="promptCustomPin()">✏️ Custom</button>
+        <button class="btn btn-xs btn-danger" onclick="updatePinSettings({ kickAll: true })">Kick All</button>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-primary" onclick="closeModal('pinSettingsModal')">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Simple Text Input Modal (New Folder / Rename / Custom PIN) -->
+<div id="inputModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="inputModalTitle">
+  <div class="modal-card">
+    <h2 id="inputModalTitle">Enter Name</h2>
+    <p id="inputModalHint"></p>
+    <input class="modal-input" id="inputModalField" type="text">
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('inputModal')">Cancel</button>
+      <button class="btn btn-primary" id="inputModalConfirm">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- Online Machines & Pair Peer Modal (Milestone 5.1) -->
+<div id="machinesModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="machinesModalTitle">
+  <div class="modal-card" style="max-width:460px;">
+    <h2 id="machinesModalTitle">🌐 Online Machines & Peer Pairing</h2>
+    <p>Select which computer the <strong>Tools (8 Cards)</strong> view controls, or pair another PC / MacBook on your Wi-Fi to browse side-by-side.</p>
+    <div id="machinesList" style="display:flex; flex-direction:column; gap:6px; margin-bottom:14px;"></div>
+
+    <div style="background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:14px;">
+      <strong style="font-size:0.82rem; display:block; margin-bottom:8px;">➕ Pair a MacBook / PC by IP & PIN</strong>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <input id="pairIpInput" class="modal-input" style="flex:2; min-width:140px; margin:0;" placeholder="IP e.g. 192.168.18.243">
+        <input id="pairPortInput" class="modal-input" style="width:76px; margin:0;" value="8080" placeholder="Port">
+        <input id="pairPinInput" class="modal-input" style="width:84px; margin:0;" maxlength="4" placeholder="PIN">
+        <button class="btn btn-primary" onclick="pairRemoteMachine()">Pair</button>
+      </div>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn" onclick="refreshPeers()">🔄 Scan Wi-Fi</button>
+      <button class="btn btn-primary" onclick="closeModal('machinesModal')">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- Confirm Modal (Delete / Destructive Actions) -->
+<div id="confirmModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+  <div class="modal-card">
+    <h2 id="confirmModalTitle">Confirm Action</h2>
+    <p id="confirmModalMsg">Are you sure?</p>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('confirmModal')">Cancel</button>
+      <button class="btn btn-danger" id="confirmModalBtn">Delete</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

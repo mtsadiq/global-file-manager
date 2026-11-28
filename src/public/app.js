@@ -1,0 +1,1617 @@
+// Global File Manager — Production Multi-Pane Client (Task 2.2)
+
+const state = {
+  auth: { pinEnabled: true, authenticated: false, isLocal: false, pin: '' },
+  server: null,
+  peers: [],
+  toolsMachineId: 'local',
+  drives: [],
+  shortcuts: [],
+  peerCache: new Map(), // peerId -> { drives, shortcuts, summary }
+  layout: 2,
+  activePaneId: 1,
+  targetPaneId: 2,
+  selectMode: false,
+  panes: [],
+  folderSizes: new Map()
+};
+
+function apiPrefix(machineId) {
+  return (!machineId || machineId === 'local') ? '' : `/api/peer-proxy/${encodeURIComponent(machineId)}`;
+}
+
+const isMobile = () => window.innerWidth < 768;
+
+function formatBytes(bytes) {
+  if (!bytes || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return (bytes / Math.pow(1024, i)).toFixed(i > 0 ? 1 : 0) + ' ' + units[i];
+}
+
+function formatDate(ms) {
+  if (!ms) return '';
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function fileIcon(entry) {
+  if (entry.isDirectory) return '📁';
+  const ext = (entry.ext || '').toLowerCase();
+  if (['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.bmp'].includes(ext)) return '🖼️';
+  if (['.mp4', '.mov', '.mkv', '.avi', '.webm'].includes(ext)) return '🎬';
+  if (['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg'].includes(ext)) return '🎵';
+  if (['.zip', '.rar', '.7z', '.tar', '.gz'].includes(ext)) return '🗜️';
+  if (['.exe', '.msi', '.dmg', '.pkg', '.appimage', '.deb'].includes(ext)) return '📦';
+  if (['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.md'].includes(ext)) return '📄';
+  return '📃';
+}
+
+function esc(str) {
+  const d = document.createElement('div');
+  d.textContent = str ?? '';
+  return d.innerHTML;
+}
+
+let toastTimer;
+function notify(msg, isError = false) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (isError ? ' error' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, options);
+  if (res.status === 401) {
+    document.getElementById('pinLockModal').classList.add('open');
+    throw new Error('PIN required');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+// --- Initialization ---
+async function init() {
+  setupPinInputs();
+  setupKeyboardShortcuts();
+  setupGlobalClicks();
+
+  try {
+    state.server = await api('/api/health');
+    document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
+  } catch {}
+
+  const authStatus = await fetch('/api/auth/status').then(r => r.json());
+  state.auth = authStatus;
+
+  if (authStatus.isLocal) {
+    document.getElementById('btnPinSettings').style.display = 'inline-flex';
+  } else if (authStatus.pinEnabled) {
+    document.getElementById('btnLogout').style.display = 'inline-flex';
+  }
+
+  if (!authStatus.authenticated) {
+    document.getElementById('pinLockModal').classList.add('open');
+    document.getElementById('pin0').focus();
+    return;
+  }
+
+  await loadDrivesAndInitPanes();
+
+  // First-run welcome: prompt host user to pick/confirm their 4-digit PIN
+  if (authStatus.isLocal && authStatus.pinConfigured === false) {
+    document.getElementById('firstRunPinInput').value = authStatus.pin || '1234';
+    document.getElementById('firstRunPinToggle').checked = authStatus.pinEnabled !== false;
+    document.getElementById('firstRunPinModal').classList.add('open');
+    document.getElementById('firstRunPinInput').select();
+  }
+}
+
+async function saveFirstRunPin() {
+  const pin = document.getElementById('firstRunPinInput').value.trim();
+  const pinEnabled = document.getElementById('firstRunPinToggle').checked;
+  if (pinEnabled && !/^\d{4}$/.test(pin)) {
+    return notify('Please enter a 4-digit numeric PIN', true);
+  }
+  try {
+    await api('/api/auth/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pinEnabled, ...(pinEnabled ? { pin } : {}) })
+    });
+    closeModal('firstRunPinModal');
+    notify(pinEnabled ? `PIN ${pin} saved! Ready for Wi-Fi connections.` : 'Started with PIN disabled.');
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+async function loadDrivesAndInitPanes() {
+  const [data, peerData] = await Promise.all([
+    api('/api/drives'),
+    api('/api/peers').catch(() => ({ peers: [] }))
+  ]);
+  state.drives = data.drives || [];
+  state.shortcuts = data.shortcuts || [];
+  state.peers = peerData.peers || [];
+  state.peerCache.set('local', data);
+  updateToolsStorageBanner(data);
+
+  // Create up to 6 pane states
+  const firstMount = state.drives[0]?.mount || '';
+  const secondMount = state.drives[1]?.mount || firstMount;
+
+  state.panes = [1, 2, 3, 4, 5, 6].map((id) => {
+    const startPath = id === 1 ? firstMount : (id === 2 ? secondMount : (state.drives[(id - 1) % Math.max(1, state.drives.length)]?.mount || firstMount));
+    return {
+      id,
+      machineId: 'local',
+      source: 'local',
+      path: startPath,
+      parent: null,
+      tabs: [startPath],
+      activeTabIdx: 0,
+      entries: [],
+      selectedPaths: new Set(),
+      showTree: id === 1 && !isMobile(),
+      view: 'details',
+      filter: '',
+      sortBy: 'name',
+      sortAsc: true
+    };
+  });
+
+  await Promise.all([loadPaneDirectory(1), loadPaneDirectory(2)]);
+  renderPanes();
+}
+
+function updateToolsStorageBanner(data) {
+  const sum = data.summary || { freeBytes: 0, totalBytes: 0, usePercent: 0, driveCount: 0 };
+  const label = state.toolsMachineId === 'local'
+    ? (state.server?.hostname || 'This PC')
+    : (state.peers.find(p => p.id === state.toolsMachineId)?.hostname || 'Remote');
+  document.getElementById('storageHeadline').textContent = `💾 ${label} — Connected Storage (${sum.driveCount} Drives)`;
+  document.getElementById('storageStats').textContent = `${formatBytes(sum.freeBytes)} free of ${formatBytes(sum.totalBytes)} (${sum.usePercent}% used)`;
+  document.getElementById('storageFill').style.width = `${sum.usePercent}%`;
+  document.getElementById('cardDriveCount').textContent = `${sum.driveCount} Drives Ready`;
+}
+
+async function loadPaneDirectory(paneId) {
+  const pane = state.panes[paneId - 1];
+  if (!pane || !pane.path) return;
+  try {
+    const prefix = apiPrefix(pane.machineId);
+    const data = await api(`${prefix}/api/files?path=${encodeURIComponent(pane.path)}`);
+    pane.path = data.path;
+    pane.parent = data.parent;
+    pane.entries = data.entries || [];
+    pane.tabs[pane.activeTabIdx] = data.path;
+    pane.selectedPaths.clear();
+    renderPanes();
+    fetchFolderSizesInBackground(paneId, pane.entries);
+  } catch (err) {
+    notify(`Pane ${paneId}: ${err.message}`, true);
+  }
+}
+
+async function fetchFolderSizesInBackground(paneId, entries) {
+  const pane = getPane(paneId);
+  const prefix = apiPrefix(pane?.machineId);
+  const dirs = entries.filter(e => e.isDirectory && !e.isProtected).slice(0, 12);
+  for (const dir of dirs) {
+    const cacheKey = `${pane?.machineId}:${dir.path}`;
+    if (state.folderSizes.has(cacheKey)) continue;
+    try {
+      const res = await api(`${prefix}/api/folder-size?path=${encodeURIComponent(dir.path)}`);
+      state.folderSizes.set(cacheKey, res);
+      const badge = document.querySelector(`[data-fsize="${CSS.escape(cacheKey)}"]`);
+      if (badge) badge.textContent = formatBytes(res.totalBytes) + (res.truncated ? '+' : '');
+    } catch {}
+  }
+}
+
+function getPane(id) {
+  return state.panes[id - 1];
+}
+
+function buildBreadcrumbsHtml(paneId, fullPath) {
+  if (!fullPath) return '';
+  const isWin = /^[a-zA-Z]:/.test(fullPath);
+  const sep = isWin ? '\\' : '/';
+  const parts = fullPath.split(/[\\/]/).filter(Boolean);
+  let acc = isWin ? '' : '/';
+  return parts.map((part, idx) => {
+    if (isWin) {
+      acc = idx === 0 ? `${part}\\` : `${acc}${acc.endsWith('\\') ? '' : '\\'}${part}`;
+    } else {
+      acc = acc === '/' ? `/${part}` : `${acc}/${part}`;
+    }
+    const safeAcc = esc(acc.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+    const isLast = idx === parts.length - 1;
+    const btn = isLast
+      ? `<span style="color:var(--text);font-weight:600;">${esc(part)}</span>`
+      : `<button class="crumb-btn" onclick="navigatePane(${paneId}, '${safeAcc}')">${esc(part)}</button>`;
+    return (idx > 0 ? '<span class="crumb-sep">›</span>' : '') + btn;
+  }).join('');
+}
+
+function goUpPane(paneId) {
+  const pane = getPane(paneId);
+  if (pane?.parent) navigatePane(paneId, pane.parent);
+}
+
+function getDriveFreeText(currentPath) {
+  const match = state.drives.find(d => currentPath.toLowerCase().startsWith(d.mount.toLowerCase()));
+  return match ? `${formatBytes(match.freeBytes)} free` : '';
+}
+
+function renderPanes() {
+  const grid = document.getElementById('panesGrid');
+  const mobileBar = document.getElementById('mobilePaneBar');
+
+  // Preserve scroll positions for each pane's file list & folder tree
+  const savedScroll = new Map();
+  grid.querySelectorAll('.pane[data-pane-id]').forEach((el) => {
+    const id = Number(el.dataset.paneId);
+    savedScroll.set(id, {
+      content: el.querySelector('.pane-content')?.scrollTop || 0,
+      tree: el.querySelector('.pane-tree')?.scrollTop || 0
+    });
+  });
+
+  grid.className = `panes-grid layout-${state.layout}`;
+  grid.innerHTML = '';
+  mobileBar.innerHTML = '';
+
+  if (state.activePaneId > state.layout) state.activePaneId = 1;
+  if (state.targetPaneId > state.layout || state.targetPaneId === state.activePaneId) {
+    state.targetPaneId = state.layout > 1 ? (state.activePaneId === 1 ? 2 : 1) : 1;
+  }
+
+  const activePane = getPane(state.activePaneId);
+  const targetPane = getPane(state.targetPaneId);
+  const isSingle = state.layout === 1;
+
+  document.getElementById('btnCopyTarget').disabled = isSingle;
+  document.getElementById('btnMoveTarget').disabled = isSingle;
+  document.getElementById('btnSyncTarget').disabled = isSingle;
+
+  document.getElementById('routeIndicator').innerHTML = isSingle
+    ? `Active: <strong>Pane 1 (${esc(activePane?.path || '')})</strong>`
+    : `Active: <strong>Pane ${activePane?.id}</strong> → Target: <em>Pane ${targetPane?.id}</em>`;
+
+  // Update selection buttons right inside the permanent Action Bar (zero layout jump!)
+  const activeSelCount = activePane?.selectedPaths.size || 0;
+  const hasSel = activeSelCount > 0;
+  const btnZip = document.getElementById('btnZipSelected');
+  const btnDel = document.getElementById('btnDeleteSelected');
+  if (btnZip) {
+    btnZip.disabled = !hasSel;
+    btnZip.textContent = hasSel ? `📦 ZIP (${activeSelCount})` : '📦 ZIP';
+  }
+  if (btnDel) btnDel.disabled = !hasSel;
+  document.getElementById('btnSelectMode')?.classList.toggle('active-btn', state.selectMode);
+
+  const visible = state.panes.slice(0, state.layout);
+
+  for (const p of visible) {
+    const isActive = p.id === state.activePaneId;
+    const isTarget = !isSingle && p.id === state.targetPaneId;
+
+    // Mobile switcher button
+    const mBtn = document.createElement('button');
+    mBtn.className = 'btn btn-xs' + (isActive ? ' active-btn' : '');
+    mBtn.textContent = `Pane ${p.id}: ${p.path.split(/[\\/]/).filter(Boolean).pop() || p.path}`;
+    mBtn.onclick = () => selectPane(p.id);
+    mobileBar.appendChild(mBtn);
+
+    const paneEl = document.createElement('article');
+    paneEl.dataset.paneId = String(p.id);
+    paneEl.className = `pane src-${p.source}` + (isActive ? ' is-active mobile-visible' : '') + (isTarget ? ' is-target' : '');
+    paneEl.onclick = (e) => {
+      if (e.target.closest('button, input, select')) return;
+      selectPane(p.id);
+    };
+
+    // Drag-and-drop file upload directly onto any pane
+    paneEl.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      paneEl.classList.add('drag-over');
+    });
+    paneEl.addEventListener('dragleave', (e) => {
+      if (!paneEl.contains(e.relatedTarget)) paneEl.classList.remove('drag-over');
+    });
+    paneEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      paneEl.classList.remove('drag-over');
+      if (e.dataTransfer?.files?.length) {
+        selectPane(p.id);
+        uploadFilesToPane(p.id, e.dataTransfer.files);
+      }
+    });
+
+    const badgeHtml = isActive
+      ? `<span class="pane-badge active-tag">Active</span>`
+      : (isTarget ? `<span class="pane-badge target-tag">Target</span>` : `<span class="pane-badge idle-tag">Pane ${p.id}</span>`);
+
+    const paneDrives = state.peerCache.get(p.machineId)?.drives || state.drives;
+    const paneShortcuts = state.peerCache.get(p.machineId)?.shortcuts || state.shortcuts;
+    const pairedPeers = state.peers.filter(pr => pr.paired);
+    const machineOptions = `<option value="local" ${p.machineId === 'local' ? 'selected' : ''}>💻 ${esc(state.server?.hostname || 'This PC')}</option>` +
+      pairedPeers.map(pr => `<option value="${esc(pr.id)}" ${p.machineId === pr.id ? 'selected' : ''}>${pr.platform === 'darwin' ? '🍏' : '💻'} ${esc(pr.hostname)} (${esc(pr.ip)})</option>`).join('') +
+      `<option value="__pair__">➕ Pair Machine...</option>`;
+
+    const drivesHtml = paneDrives.map(d => {
+      const label = d.mount.replace(/\\$/, '') || '/';
+      const current = p.path.toLowerCase().startsWith(d.mount.toLowerCase());
+      return `<button class="drive-pill ${current ? 'current' : ''}" onclick="navigatePane(${p.id}, '${esc(d.mount.replace(/\\/g, '\\\\'))}')">${esc(label)}</button>`;
+    }).join('');
+
+    const tabsHtml = p.tabs.map((t, idx) => {
+      const short = t.split(/[\\/]/).filter(Boolean).pop() || t;
+      const closeBtn = p.tabs.length > 1
+        ? `<span class="ftab-close" title="Close tab" onclick="event.stopPropagation(); closePaneTab(${p.id}, ${idx})">✕</span>`
+        : '';
+      return `<button class="ftab ${idx === p.activeTabIdx ? 'active' : ''}" title="${esc(t)}" onclick="switchPaneTab(${p.id}, ${idx})">${esc(short)}${closeBtn}</button>`;
+    }).join('') + `<button class="ftab" aria-label="New tab in Pane ${p.id}" title="Open new folder tab" onclick="addPaneTab(${p.id})">+</button>`;
+
+    // Filter + Sort entries
+    const q = p.filter.trim().toLowerCase();
+    const filtered = p.entries.filter(e => !q || e.name.toLowerCase().includes(q));
+    filtered.sort((a, b) => {
+      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+      let cmp = 0;
+      if (p.sortBy === 'size') cmp = (a.size || 0) - (b.size || 0);
+      else if (p.sortBy === 'date') cmp = (a.modifiedMs || 0) - (b.modifiedMs || 0);
+      else cmp = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      return p.sortAsc ? cmp : -cmp;
+    });
+
+    // Tree sidebar HTML
+    const treeDrives = paneDrives.map(d =>
+      `<button class="tree-btn ${p.path.toLowerCase() === d.mount.toLowerCase() ? 'active' : ''}" onclick="navigatePane(${p.id}, '${esc(d.mount.replace(/\\/g, '\\\\'))}')">💿 ${esc(d.name)}</button>`
+    ).join('');
+    const treeShortcuts = paneShortcuts.map(s =>
+      `<button class="tree-btn ${p.path.toLowerCase() === s.path.toLowerCase() ? 'active' : ''}" onclick="navigatePane(${p.id}, '${esc(s.path.replace(/\\/g, '\\\\'))}')">⭐ ${esc(s.name)}</button>`
+    ).join('');
+
+    // Content HTML
+    let contentHtml = '';
+    const parentRowHtml = p.parent
+      ? `<tr>
+          <td>
+            <button class="file-row-btn" onclick="goUpPane(${p.id})" title="Go up one folder (Backspace)">
+              <span aria-hidden="true">⬆️</span>
+              <strong style="color:var(--primary);">.. (Up one folder)</strong>
+            </button>
+          </td>
+          <td class="dim-col">Parent</td>
+          <td class="col-extra dim-col">Folder</td>
+          <td class="col-extra dim-col"></td>
+        </tr>`
+      : '';
+    if (p.view === 'details') {
+      const rows = filtered.map(e => {
+        const isSel = p.selectedPaths.has(e.path);
+        const cacheKey = `${p.machineId}:${e.path}`;
+        const fsizeInfo = state.folderSizes.get(cacheKey);
+        const sizeCell = e.isDirectory
+          ? `<span class="folder-pill" data-fsize="${esc(cacheKey)}">${fsizeInfo ? formatBytes(fsizeInfo.totalBytes) + (fsizeInfo.truncated ? '+' : '') : '…'}</span>`
+          : `<span class="dim-col">${formatBytes(e.size)}</span>`;
+        const escapedPath = esc(e.path.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+        const checkHtml = state.selectMode
+          ? `<input type="checkbox" class="item-check" ${isSel ? 'checked' : ''} aria-label="Select ${esc(e.name)}" onclick="event.stopPropagation(); toggleItemSelect(${p.id}, '${escapedPath}')">`
+          : '';
+        return `
+          <tr class="${isSel ? 'selected' : ''}" oncontextmenu="openContextMenu(event, ${p.id}, '${escapedPath}')">
+            <td>
+              <div style="display:flex;align-items:center;gap:6px;">
+                ${checkHtml}
+                <button class="file-row-btn" onclick="handleEntryClick(event, ${p.id}, '${escapedPath}')" ondblclick="handleEntryDblClick(${p.id}, '${escapedPath}')">
+                  <span aria-hidden="true">${fileIcon(e)}</span>
+                  <span>${esc(e.name)}</span>
+                </button>
+              </div>
+            </td>
+            <td>${sizeCell}</td>
+            <td class="col-extra dim-col">${e.isDirectory ? 'Folder' : (e.ext.replace('.', '').toUpperCase() || 'File')}</td>
+            <td class="col-extra dim-col">${formatDate(e.modifiedMs)}</td>
+          </tr>
+        `;
+      }).join('');
+      contentHtml = `
+        <table class="file-table">
+          <thead>
+            <tr>
+              <th onclick="toggleSort(${p.id}, 'name')">Name ${p.sortBy === 'name' ? (p.sortAsc ? '▴' : '▾') : ''}</th>
+              <th onclick="toggleSort(${p.id}, 'size')">Size ${p.sortBy === 'size' ? (p.sortAsc ? '▴' : '▾') : ''}</th>
+              <th class="col-extra">Type</th>
+              <th class="col-extra" onclick="toggleSort(${p.id}, 'date')">Modified ${p.sortBy === 'date' ? (p.sortAsc ? '▴' : '▾') : ''}</th>
+            </tr>
+          </thead>
+          <tbody>${parentRowHtml}${rows || (!parentRowHtml ? '<tr><td colspan="4" class="dim-col" style="padding:20px;text-align:center;">Empty folder</td></tr>' : '')}</tbody>
+        </table>`;
+    } else {
+      const parentTileHtml = p.parent
+        ? `<button class="grid-item-btn" onclick="goUpPane(${p.id})"><span class="gi-icon" aria-hidden="true">⬆️</span><span class="gi-name" style="color:var(--primary);">.. (Up)</span><span class="gi-size">Parent</span></button>`
+        : '';
+      const tiles = filtered.map(e => {
+        const isSel = p.selectedPaths.has(e.path);
+        const fsizeInfo = state.folderSizes.get(e.path);
+        const sizeLabel = e.isDirectory ? (fsizeInfo ? formatBytes(fsizeInfo.totalBytes) : 'Folder') : formatBytes(e.size);
+        const escapedPath = esc(e.path.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+        return `
+          <button class="grid-item-btn ${isSel ? 'selected' : ''}"
+            onclick="handleEntryClick(event, ${p.id}, '${escapedPath}')"
+            ondblclick="handleEntryDblClick(${p.id}, '${escapedPath}')"
+            oncontextmenu="openContextMenu(event, ${p.id}, '${escapedPath}')">
+            <span class="gi-icon" aria-hidden="true">${fileIcon(e)}</span>
+            <span class="gi-name">${esc(e.name)}</span>
+            <span class="gi-size">${sizeLabel}</span>
+          </button>`;
+      }).join('');
+      contentHtml = `<div class="pane-grid-view">${parentTileHtml}${tiles || (!parentTileHtml ? '<p class="dim-col">Empty folder</p>' : '')}</div>`;
+    }
+
+    const freeText = getDriveFreeText(p.path);
+    const selCount = p.selectedPaths.size;
+
+    paneEl.innerHTML = `
+      <div class="drop-overlay">
+        <div style="font-size:2rem;">📤</div>
+        <strong style="color:var(--primary);">Drop files to upload</strong>
+        <span style="font-size:0.78rem; color:var(--text-dim);">${esc(p.path)}</span>
+      </div>
+      <div class="pane-row1">
+        <div class="pane-left-controls">
+          ${badgeHtml}
+          <select class="btn btn-xs" style="max-width:170px;" aria-label="Select machine for Pane ${p.id}" title="Switch computer for Pane ${p.id}" onchange="switchPaneMachine(${p.id}, this.value)">${machineOptions}</select>
+          <div class="drive-bar">${drivesHtml}</div>
+          ${p.parent ? `<button class="btn btn-xs" aria-label="Go up one folder" title="Go up one folder (Backspace)" onclick="goUpPane(${p.id})">⬆ Up</button>` : ''}
+        </div>
+        <div style="display:flex; gap:4px;">
+          <button class="btn btn-xs ${p.showTree ? 'active-btn' : ''}" aria-label="Toggle folder tree" title="Toggle Folder Tree" onclick="togglePaneTree(${p.id})">🌲</button>
+          <button class="btn btn-xs ${p.view === 'details' ? 'active-btn' : ''}" aria-label="Details view" title="Details View (Files & Folder Sizes)" onclick="setPaneView(${p.id}, 'details')">☰</button>
+          <button class="btn btn-xs ${p.view === 'grid' ? 'active-btn' : ''}" aria-label="Grid view" title="Grid View" onclick="setPaneView(${p.id}, 'grid')">⊞</button>
+        </div>
+      </div>
+      <div class="pane-row2">
+        <div class="folder-tabs">${tabsHtml}</div>
+        <div class="pane-path" title="${esc(p.path)}">${buildBreadcrumbsHtml(p.id, p.path)}</div>
+      </div>
+      <div class="pane-body">
+        <aside class="pane-tree ${p.showTree ? '' : 'hidden'}" aria-label="Folder tree for Pane ${p.id}">
+          <div class="tree-heading">Drives</div>
+          ${treeDrives}
+          <div class="tree-heading">Quick Access</div>
+          ${treeShortcuts}
+        </aside>
+        <div class="pane-content">${contentHtml}</div>
+      </div>
+      <div class="pane-footer">
+        <span>${filtered.length} items${selCount ? ` • ${selCount} selected` : ''}${freeText ? ` • ${freeText}` : ''}</span>
+        <input class="pane-filter" type="search" placeholder="Filter..." value="${esc(p.filter)}" aria-label="Filter files in Pane ${p.id}" oninput="setPaneFilter(${p.id}, this.value)">
+      </div>
+    `;
+    grid.appendChild(paneEl);
+
+    // Restore saved scroll positions so clicking a file never jumps back to top
+    const prev = savedScroll.get(p.id);
+    if (prev) {
+      const contentEl = paneEl.querySelector('.pane-content');
+      const treeEl = paneEl.querySelector('.pane-tree');
+      if (contentEl) contentEl.scrollTop = prev.content;
+      if (treeEl) treeEl.scrollTop = prev.tree;
+    }
+  }
+}
+
+// --- Pane Navigation & Actions ---
+function setLayout(count) {
+  state.layout = count;
+  [1, 2, 4, 6].forEach(n => document.getElementById('btnL' + n).classList.toggle('active-btn', n === count));
+  if (count >= 4) state.panes.forEach(p => p.showTree = false);
+  const loads = [];
+  for (let i = 1; i <= count; i++) {
+    if (state.panes[i - 1].entries.length === 0) loads.push(loadPaneDirectory(i));
+  }
+  Promise.all(loads).then(renderPanes);
+}
+
+function selectPane(id) {
+  if (id !== state.activePaneId) {
+    state.targetPaneId = state.activePaneId;
+    state.activePaneId = id;
+    renderPanes();
+  }
+}
+
+function navigatePane(paneId, targetPath) {
+  selectPane(paneId);
+  const pane = getPane(paneId);
+  pane.path = targetPath;
+  loadPaneDirectory(paneId);
+}
+
+function addPaneTab(paneId) {
+  const pane = getPane(paneId);
+  pane.tabs.push(pane.path);
+  pane.activeTabIdx = pane.tabs.length - 1;
+  renderPanes();
+}
+
+function switchPaneTab(paneId, idx) {
+  const pane = getPane(paneId);
+  pane.activeTabIdx = idx;
+  pane.path = pane.tabs[idx];
+  loadPaneDirectory(paneId);
+}
+
+function closePaneTab(paneId, idx) {
+  const pane = getPane(paneId);
+  if (pane.tabs.length <= 1) return;
+  pane.tabs.splice(idx, 1);
+  pane.activeTabIdx = Math.max(0, Math.min(pane.activeTabIdx, pane.tabs.length - 1));
+  pane.path = pane.tabs[pane.activeTabIdx];
+  loadPaneDirectory(paneId);
+}
+
+function togglePaneTree(paneId) {
+  getPane(paneId).showTree = !getPane(paneId).showTree;
+  renderPanes();
+}
+
+function setPaneView(paneId, view) {
+  getPane(paneId).view = view;
+  renderPanes();
+}
+
+function toggleSort(paneId, field) {
+  const p = getPane(paneId);
+  if (p.sortBy === field) p.sortAsc = !p.sortAsc;
+  else { p.sortBy = field; p.sortAsc = true; }
+  renderPanes();
+}
+
+function setPaneFilter(paneId, val) {
+  getPane(paneId).filter = val;
+  renderPanes();
+}
+
+function handleEntryClick(e, paneId, entryPath) {
+  selectPane(paneId);
+  const pane = getPane(paneId);
+  if (state.selectMode || e.ctrlKey || e.metaKey) {
+    if (pane.selectedPaths.has(entryPath)) pane.selectedPaths.delete(entryPath);
+    else pane.selectedPaths.add(entryPath);
+  } else {
+    pane.selectedPaths.clear();
+    pane.selectedPaths.add(entryPath);
+  }
+  renderPanes();
+}
+
+function toggleSelectMode() {
+  state.selectMode = !state.selectMode;
+  renderPanes();
+}
+
+function toggleItemSelect(paneId, entryPath) {
+  selectPane(paneId);
+  const pane = getPane(paneId);
+  if (pane.selectedPaths.has(entryPath)) pane.selectedPaths.delete(entryPath);
+  else pane.selectedPaths.add(entryPath);
+  renderPanes();
+}
+
+function selectAllInActivePane() {
+  const pane = getPane(state.activePaneId);
+  pane.entries.forEach(e => pane.selectedPaths.add(e.path));
+  renderPanes();
+}
+
+function clearSelectionInActivePane() {
+  getPane(state.activePaneId).selectedPaths.clear();
+  state.selectMode = false;
+  renderPanes();
+}
+
+function downloadSelectedZip() {
+  const paths = Array.from(getPane(state.activePaneId).selectedPaths);
+  if (!paths.length) return notify('Select at least one item first', true);
+  downloadZip(paths);
+}
+
+function deleteSelectedInActivePane() {
+  const pane = getPane(state.activePaneId);
+  const paths = Array.from(pane.selectedPaths);
+  if (!paths.length) return notify('Select at least one item first', true);
+  deleteItems(pane.id, paths);
+}
+
+async function handleEntryDblClick(paneId, entryPath) {
+  const pane = getPane(paneId);
+  const entry = pane.entries.find(x => x.path === entryPath);
+  if (!entry) return;
+  if (entry.isDirectory) {
+    navigatePane(paneId, entry.path);
+  } else if (state.auth.isLocal) {
+    try {
+      await api('/api/open', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: entry.path })
+      });
+      notify(`Opened ${entry.name}`);
+    } catch (err) {
+      notify(err.message, true);
+    }
+  } else {
+    window.location.href = `/api/download?path=${encodeURIComponent(entry.path)}`;
+  }
+}
+
+async function refreshAllPanes() {
+  state.folderSizes.clear();
+  await Promise.all(state.panes.slice(0, state.layout).map(p => loadPaneDirectory(p.id)));
+  notify('Refreshed all panes');
+}
+
+// --- Copy, Move, Sync, Delete, New Folder, Rename, Upload ---
+async function transferSelected(mode, explicitPaths = null, overwrite = false) {
+  if (state.layout === 1) return notify('Switch to 2 or more panes to transfer between panes', true);
+  const srcPane = getPane(state.activePaneId);
+  const dstPane = getPane(state.targetPaneId);
+  const paths = explicitPaths || Array.from(srcPane.selectedPaths);
+  if (paths.length === 0) return notify('Select at least one file or folder first', true);
+
+  try {
+    if (srcPane.machineId !== dstPane.machineId) {
+      notify(`Transferring ${paths.length} item(s) across Wi-Fi...`);
+      await api('/api/transfer/peer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fromPeerId: srcPane.machineId,
+          toPeerId: dstPane.machineId,
+          sources: paths,
+          destinationDir: dstPane.path
+        })
+      });
+      notify(`Transferred ${paths.length} item(s) across Wi-Fi → Pane ${dstPane.id}!`);
+    } else {
+      const prefix = apiPrefix(srcPane.machineId);
+      const endpoint = mode === 'move' ? `${prefix}/api/move` : `${prefix}/api/copy`;
+      await api(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sources: paths, destinationDir: dstPane.path, overwrite })
+      });
+      notify(`${mode === 'move' ? 'Moved' : (overwrite ? 'Synced' : 'Copied')} ${paths.length} item(s) → Pane ${dstPane.id}`);
+    }
+    await Promise.all([loadPaneDirectory(srcPane.id), loadPaneDirectory(dstPane.id)]);
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+function syncSelectedToTarget(explicitPaths = null) {
+  transferSelected('copy', explicitPaths, true);
+}
+
+function promptNewFolder() {
+  const pane = getPane(state.activePaneId);
+  openInputModal('New Folder', `Create folder inside ${pane.path}`, '', async (name) => {
+    if (!name.trim()) return;
+    await api('/api/folder', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parentPath: pane.path, name: name.trim() })
+    });
+    notify(`Created folder "${name.trim()}"`);
+    await loadPaneDirectory(pane.id);
+  });
+}
+
+function promptRename(paneId, entryPath) {
+  const currentName = entryPath.split(/[\\/]/).pop();
+  openInputModal('Rename Item', `Rename "${currentName}"`, currentName, async (newName) => {
+    if (!newName.trim() || newName.trim() === currentName) return;
+    await api('/api/rename', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ oldPath: entryPath, newName: newName.trim() })
+    });
+    notify(`Renamed to "${newName.trim()}"`);
+    await loadPaneDirectory(paneId);
+  });
+}
+
+function openConfirmModal(title, message, onConfirm) {
+  document.getElementById('confirmModalTitle').textContent = title;
+  document.getElementById('confirmModalMsg').textContent = message;
+  const btn = document.getElementById('confirmModalBtn');
+  btn.onclick = async () => {
+    closeModal('confirmModal');
+    await onConfirm();
+  };
+  document.getElementById('confirmModal').classList.add('open');
+}
+
+function deleteItems(paneId, paths) {
+  if (!paths.length) return;
+  openConfirmModal(
+    'Delete Selected Items',
+    `Permanently delete ${paths.length} item(s)? This cannot be undone.`,
+    async () => {
+      try {
+        await api('/api/files', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paths })
+        });
+        notify(`Deleted ${paths.length} item(s)`);
+        await loadPaneDirectory(paneId);
+      } catch (err) {
+        notify(err.message, true);
+      }
+    }
+  );
+}
+
+function uploadFilesToPane(paneId, fileList) {
+  const pane = getPane(paneId);
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+
+  const bar = document.getElementById('uploadProgressBar');
+  const label = document.getElementById('uploadProgressLabel');
+  const pctEl = document.getElementById('uploadProgressPct');
+  const fill = document.getElementById('uploadProgressFill');
+
+  const fd = new FormData();
+  files.forEach(f => fd.append('files', f));
+
+  bar.classList.add('active');
+  label.textContent = `Uploading ${files.length} file(s) → ${pane.path}`;
+  pctEl.textContent = '0%';
+  fill.style.width = '0%';
+
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', `/api/upload?path=${encodeURIComponent(pane.path)}`);
+  xhr.upload.onprogress = (ev) => {
+    if (ev.lengthComputable) {
+      const pct = Math.round((ev.loaded / ev.total) * 100);
+      pctEl.textContent = `${pct}% (${formatBytes(ev.loaded)} / ${formatBytes(ev.total)})`;
+      fill.style.width = `${pct}%`;
+    }
+  };
+  xhr.onload = async () => {
+    bar.classList.remove('active');
+    if (xhr.status >= 200 && xhr.status < 300) {
+      notify(`Uploaded ${files.length} file(s) to Pane ${paneId}!`);
+      await loadPaneDirectory(paneId);
+    } else {
+      notify('Upload failed', true);
+    }
+  };
+  xhr.onerror = () => {
+    bar.classList.remove('active');
+    notify('Network error during upload', true);
+  };
+  xhr.send(fd);
+}
+
+function triggerUpload() {
+  const inp = document.getElementById('hiddenUploadInput');
+  inp.value = '';
+  inp.onchange = () => {
+    if (inp.files.length) uploadFilesToPane(state.activePaneId, inp.files);
+  };
+  inp.click();
+}
+
+async function downloadZip(paths) {
+  const res = await fetch('/api/download-zip', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths })
+  });
+  if (!res.ok) return notify('ZIP download failed', true);
+  const blob = await res.blob();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'GlobalFileManager.zip';
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// --- Right-Click Context Menu ---
+function openContextMenu(e, paneId, entryPath) {
+  e.preventDefault();
+  selectPane(paneId);
+  const pane = getPane(paneId);
+  if (!pane.selectedPaths.has(entryPath)) {
+    pane.selectedPaths.clear();
+    pane.selectedPaths.add(entryPath);
+    renderPanes();
+  }
+  const entry = pane.entries.find(x => x.path === entryPath);
+  const selected = Array.from(pane.selectedPaths);
+  const menu = document.getElementById('contextMenu');
+  const canTransfer = state.layout > 1;
+
+  menu.innerHTML = '';
+  const addItem = (label, fn, danger = false) => {
+    const b = document.createElement('button');
+    b.className = 'ctx-item' + (danger ? ' danger' : '');
+    b.textContent = label;
+    b.onclick = () => { menu.classList.remove('open'); fn(); };
+    menu.appendChild(b);
+  };
+  const addSep = () => {
+    const d = document.createElement('div');
+    d.className = 'ctx-sep';
+    menu.appendChild(d);
+  };
+
+  if (canTransfer) {
+    addItem(`🔄 Sync to Pane ${state.targetPaneId}`, () => syncSelectedToTarget(selected));
+    addItem(`📋 Copy → Pane ${state.targetPaneId}`, () => transferSelected('copy', selected, false));
+    addItem(`✂️ Move → Pane ${state.targetPaneId}`, () => transferSelected('move', selected, false));
+    addSep();
+  }
+  if (state.auth.isLocal && entry) {
+    addItem('🚀 Open in Native App', () => handleEntryDblClick(paneId, entryPath));
+  }
+  if (entry && !entry.isDirectory) {
+    const ext = (entry.ext || '').toLowerCase();
+    if (['.jpg','.jpeg','.png','.gif','.webp','.bmp','.svg','.mp4','.mov','.webm','.mkv','.mp3','.wav','.ogg','.m4a','.flac','.aac'].includes(ext)) {
+      addItem('👁️ Preview in Lightbox', () => openSingleLightbox(entry));
+    }
+    addItem('⬇️ Download File', () => { window.location.href = `/api/download?path=${encodeURIComponent(entryPath)}`; });
+  }
+  addItem('📦 Download as ZIP', () => downloadZip(selected));
+  addSep();
+  if (selected.length === 1) {
+    addItem('✏️ Rename', () => promptRename(paneId, entryPath));
+  }
+  addItem('🗑️ Delete', () => deleteItems(paneId, selected), true);
+
+  menu.style.left = Math.min(e.clientX, window.innerWidth - 230) + 'px';
+  menu.style.top = Math.min(e.clientY, window.innerHeight - 280) + 'px';
+  menu.classList.add('open');
+}
+
+function setupGlobalClicks() {
+  document.addEventListener('click', () => {
+    document.getElementById('contextMenu').classList.remove('open');
+  });
+}
+
+// --- Commander Keyboard Shortcuts ---
+function setupKeyboardShortcuts() {
+  document.addEventListener('keydown', (e) => {
+    if (e.target.matches('input, textarea, select')) return;
+    if (e.key === 'Tab' && state.layout > 1) {
+      e.preventDefault();
+      selectPane((state.activePaneId % state.layout) + 1);
+    } else if (e.key === 'F5') {
+      e.preventDefault(); transferSelected('copy');
+    } else if (e.key === 'F6') {
+      e.preventDefault(); transferSelected('move');
+    } else if (e.key === 'F7') {
+      e.preventDefault(); promptNewFolder();
+    } else if (e.key === 'F2') {
+      const p = getPane(state.activePaneId);
+      const first = Array.from(p.selectedPaths)[0];
+      if (first) { e.preventDefault(); promptRename(p.id, first); }
+    } else if (e.key === 'Backspace') {
+      e.preventDefault(); goUpPane(state.activePaneId);
+    } else if (e.key === 'Delete') {
+      const p = getPane(state.activePaneId);
+      if (p.selectedPaths.size) deleteItems(p.id, Array.from(p.selectedPaths));
+    }
+  });
+}
+
+// --- PIN Lock & Smart PIN Settings ---
+function setupPinInputs() {
+  const boxes = [0, 1, 2, 3].map(i => document.getElementById('pin' + i));
+  boxes.forEach((box, idx) => {
+    box.addEventListener('input', () => {
+      if (box.value.length === 1 && idx < 3) boxes[idx + 1].focus();
+      if (idx === 3 && box.value.length === 1) submitPinUnlock();
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Backspace' && !box.value && idx > 0) boxes[idx - 1].focus();
+    });
+  });
+}
+
+async function submitPinUnlock() {
+  const pin = [0, 1, 2, 3].map(i => document.getElementById('pin' + i).value).join('');
+  if (pin.length < 4) return notify('Enter all 4 digits', true);
+  try {
+    await api('/api/auth/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin })
+    });
+    document.getElementById('pinLockModal').classList.remove('open');
+    notify('Unlocked!');
+    await loadDrivesAndInitPanes();
+  } catch (err) {
+    notify(err.message, true);
+    [0, 1, 2, 3].forEach(i => document.getElementById('pin' + i).value = '');
+    document.getElementById('pin0').focus();
+  }
+}
+
+async function logoutSession() {
+  await fetch('/api/auth/logout', { method: 'POST' });
+  location.reload();
+}
+
+async function openPinSettingsModal() {
+  try {
+    const [auth, qr] = await Promise.all([api('/api/auth/status'), api('/api/qr')]);
+    document.getElementById('togglePinEnabled').checked = auth.pinEnabled;
+    document.getElementById('currentPinDisplay').textContent = auth.pinEnabled ? auth.pin.split('').join(' ') : 'OFF';
+    document.getElementById('lanUrlText').innerHTML = `LAN: <code style="color:var(--primary)">${esc(qr.url)}</code> &nbsp;|&nbsp; mDNS: <code style="color:var(--primary)">${esc(qr.mdnsUrl)}</code>`;
+    document.getElementById('qrImage').src = qr.qrDataUrl;
+    document.getElementById('pinSettingsModal').classList.add('open');
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+async function updatePinSettings(payload) {
+  try {
+    const res = await api('/api/auth/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    document.getElementById('togglePinEnabled').checked = res.pinEnabled;
+    document.getElementById('currentPinDisplay').textContent = res.pinEnabled ? res.pin.split('').join(' ') : 'OFF';
+    notify(payload.kickAll ? 'Disconnected all remote browsers' : 'PIN settings updated');
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+function promptCustomPin() {
+  openInputModal('Set Custom 4-Digit PIN', 'Enter any 4 numbers (e.g. 2580):', '', async (val) => {
+    await updatePinSettings({ pin: val.trim(), pinEnabled: true });
+  });
+}
+
+// --- Modal & Section Helpers ---
+function openInputModal(title, hint, defaultVal, onConfirm) {
+  document.getElementById('inputModalTitle').textContent = title;
+  document.getElementById('inputModalHint').textContent = hint;
+  const field = document.getElementById('inputModalField');
+  field.value = defaultVal;
+  const confirmBtn = document.getElementById('inputModalConfirm');
+  confirmBtn.onclick = async () => {
+    try {
+      await onConfirm(field.value);
+      closeModal('inputModal');
+    } catch (err) {
+      notify(err.message, true);
+    }
+  };
+  document.getElementById('inputModal').classList.add('open');
+  field.focus();
+  field.select();
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+}
+
+function switchSection(name) {
+  document.querySelectorAll('.view-section').forEach(s => s.classList.remove('active'));
+  document.getElementById('sec-' + name).classList.add('active');
+  document.getElementById('tabWorkspace').classList.toggle('active', name === 'workspace');
+  document.getElementById('tabTools').classList.toggle('active', ['tools', 'media', 'duplicates', 'vault', 'clipboard', 'monitor'].includes(name));
+}
+
+// --- Media Explorer & Lightbox (Task 2.4) ---
+const mediaState = { type: 'image', files: [], filtered: [], lbIndex: -1 };
+
+function openMediaExplorer(type) {
+  mediaState.type = type;
+  const titles = { image: '🖼️ Image Explorer', video: '🎬 Video Explorer', audio: '🎵 Audio Explorer' };
+  document.getElementById('mediaTitle').textContent = titles[type] || 'Media Explorer';
+  document.getElementById('mediaSearchInput').value = '';
+
+  const sel = document.getElementById('mediaRootSelect');
+  sel.innerHTML = `<option value="">Default User Folders</option>` +
+    state.drives.map(d => `<option value="${esc(d.mount)}">Scan ${esc(d.name)}</option>`).join('');
+
+  switchSection('media');
+  reloadMediaExplorer();
+}
+
+async function reloadMediaExplorer() {
+  const grid = document.getElementById('mediaGrid');
+  grid.innerHTML = '<p style="color:var(--text-dim);padding:20px;">Scanning media files...</p>';
+  document.getElementById('mediaCount').textContent = '';
+
+  const root = document.getElementById('mediaRootSelect').value;
+  const qs = `?type=${encodeURIComponent(mediaState.type)}` + (root ? `&root=${encodeURIComponent(root)}` : '');
+  try {
+    const data = await api('/api/media' + qs);
+    mediaState.files = data.files || [];
+    renderMediaGrid();
+  } catch (err) {
+    grid.innerHTML = `<p style="color:var(--error);padding:20px;">${esc(err.message)}</p>`;
+  }
+}
+
+function renderMediaGrid() {
+  const q = document.getElementById('mediaSearchInput').value.trim().toLowerCase();
+  mediaState.filtered = mediaState.files.filter(f => !q || f.name.toLowerCase().includes(q) || f.folder.toLowerCase().includes(q));
+  document.getElementById('mediaCount').textContent = `${mediaState.filtered.length} files`;
+
+  const grid = document.getElementById('mediaGrid');
+  if (!mediaState.filtered.length) {
+    grid.innerHTML = '<p style="color:var(--text-dim);padding:20px;">No media files found in this location. Try choosing a Drive from the dropdown above.</p>';
+    return;
+  }
+
+  grid.innerHTML = mediaState.filtered.map((f, idx) => {
+    const thumb = mediaState.type === 'image'
+      ? `<img src="/api/stream?path=${encodeURIComponent(f.path)}" loading="lazy" alt="${esc(f.name)}">`
+      : `<span style="font-size:2.6rem;" aria-hidden="true">${mediaState.type === 'video' ? '🎬' : '🎵'}</span>`;
+    return `
+      <button class="media-card" onclick="openLightboxAt(${idx})">
+        <div class="media-thumb-box">${thumb}</div>
+        <div class="media-meta">
+          <div class="media-name" title="${esc(f.name)}">${esc(f.name)}</div>
+          <div class="media-sub">${formatBytes(f.size)} • ${esc(f.folder)}</div>
+        </div>
+      </button>`;
+  }).join('');
+}
+
+function openSingleLightbox(entry) {
+  mediaState.filtered = [entry];
+  openLightboxAt(0);
+}
+
+function openLightboxAt(idx) {
+  mediaState.lbIndex = idx;
+  renderLightbox();
+  document.getElementById('lightboxModal').classList.add('open');
+}
+
+function closeLightbox() {
+  document.getElementById('lightboxModal').classList.remove('open');
+  document.getElementById('lightboxStage').innerHTML = '';
+}
+
+function stepLightbox(delta) {
+  const next = mediaState.lbIndex + delta;
+  if (next >= 0 && next < mediaState.filtered.length) {
+    mediaState.lbIndex = next;
+    renderLightbox();
+  }
+}
+
+function renderLightbox() {
+  const f = mediaState.filtered[mediaState.lbIndex];
+  if (!f) return;
+  const ext = (f.ext || '').toLowerCase();
+  const streamUrl = `/api/stream?path=${encodeURIComponent(f.path)}`;
+
+  document.getElementById('lightboxTitle').textContent = `${f.name} (${formatBytes(f.size)})`;
+  document.getElementById('lightboxDownload').href = `/api/download?path=${encodeURIComponent(f.path)}`;
+  document.getElementById('lbPrev').style.display = mediaState.lbIndex > 0 ? 'block' : 'none';
+  document.getElementById('lbNext').style.display = mediaState.lbIndex < mediaState.filtered.length - 1 ? 'block' : 'none';
+
+  const stage = document.getElementById('lightboxStage');
+  if (['.mp4', '.mov', '.webm', '.mkv', '.avi', '.m4v'].includes(ext)) {
+    stage.innerHTML = `<video src="${streamUrl}" controls autoplay></video>`;
+  } else if (['.mp3', '.wav', '.ogg', '.m4a', '.flac', '.aac'].includes(ext)) {
+    stage.innerHTML = `<div style="background:var(--surface);padding:32px;border-radius:14px;text-align:center;border:1px solid var(--border);"><div style="font-size:4rem;margin-bottom:14px;">🎵</div><audio src="${streamUrl}" controls autoplay style="width:320px;max-width:80vw;"></audio></div>`;
+  } else {
+    stage.innerHTML = `<img src="${streamUrl}" alt="${esc(f.name)}">`;
+  }
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!document.getElementById('lightboxModal').classList.contains('open')) return;
+  if (e.key === 'Escape') closeLightbox();
+  else if (e.key === 'ArrowRight') stepLightbox(1);
+  else if (e.key === 'ArrowLeft') stepLightbox(-1);
+});
+
+// --- Smart Duplicate Cleaner (Task 3.1) ---
+const dupState = { groups: [], selected: new Set() };
+
+function openDuplicateCleaner() {
+  const sel = document.getElementById('dupRootSelect');
+  sel.innerHTML = `<option value="">Default User Folders (Fast)</option>` +
+    state.drives.map(d => `<option value="${esc(d.mount)}">Scan ${esc(d.name)}</option>`).join('');
+  document.getElementById('dupSummary').textContent = 'Pick a folder or click Scan Now';
+  document.getElementById('dupContainer').innerHTML = '<p style="color:var(--text-dim);padding:24px;text-align:center;">Click <strong>🔍 Scan Now</strong> to find 100% identical duplicate files using SHA-256 verification.</p>';
+  dupState.groups = [];
+  dupState.selected.clear();
+  updateDupButtons();
+  switchSection('duplicates');
+}
+
+async function runDuplicateScan() {
+  const container = document.getElementById('dupContainer');
+  container.innerHTML = '<p style="color:var(--primary);padding:24px;text-align:center;">Scanning & verifying files with SHA-256... Please wait a moment.</p>';
+  document.getElementById('dupSummary').textContent = 'Scanning...';
+  dupState.selected.clear();
+  updateDupButtons();
+
+  const root = document.getElementById('dupRootSelect').value;
+  const qs = root ? `?root=${encodeURIComponent(root)}` : '';
+  try {
+    const data = await api('/api/duplicates/scan' + qs);
+    dupState.groups = data.groups || [];
+    document.getElementById('dupSummary').textContent =
+      `Scanned ${data.scannedFiles} files • ${data.groupCount} duplicate groups • ${formatBytes(data.reclaimableBytes)} reclaimable`;
+    renderDuplicates();
+  } catch (err) {
+    container.innerHTML = `<p style="color:var(--error);padding:20px;">${esc(err.message)}</p>`;
+  }
+}
+
+function renderDuplicates() {
+  const container = document.getElementById('dupContainer');
+  updateDupButtons();
+  if (!dupState.groups.length) {
+    container.innerHTML = '<p style="color:var(--success);padding:30px;text-align:center;font-weight:600;">✨ No duplicate files found! Your storage is clean.</p>';
+    return;
+  }
+
+  const imgExts = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']);
+  container.innerHTML = dupState.groups.map((g, gIdx) => {
+    const rows = g.files.map((f, fIdx) => {
+      const isSel = dupState.selected.has(f.path);
+      const safePath = esc(f.path.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+      const thumb = imgExts.has(f.ext)
+        ? `<img class="dup-thumb" src="/api/stream?path=${encodeURIComponent(f.path)}" loading="lazy" alt="">`
+        : `<span style="font-size:1.5rem;width:38px;text-align:center;" aria-hidden="true">${fileIcon(f)}</span>`;
+      const tag = fIdx === 0 ? `<span class="pane-badge target-tag">Original</span>` : `<span class="pane-badge idle-tag">Duplicate</span>`;
+      return `
+        <div class="dup-row ${isSel ? 'selected' : ''}" onclick="toggleDupItem('${safePath}')">
+          <input type="checkbox" class="item-check" ${isSel ? 'checked' : ''} aria-label="Select duplicate ${esc(f.name)}" onclick="event.stopPropagation(); toggleDupItem('${safePath}')">
+          ${thumb}
+          <div class="dup-info">
+            <div class="dup-name">${esc(f.name)} ${tag}</div>
+            <div class="dup-path" title="${esc(f.path)}">${esc(f.folder)} • ${formatDate(f.modifiedMs)}</div>
+          </div>
+        </div>`;
+    }).join('');
+
+    return `
+      <div class="dup-group">
+        <div class="dup-group-head">
+          <strong>Group #${gIdx + 1} • ${g.files.length} identical copies (${formatBytes(g.size)} each)</strong>
+          <span style="color:var(--primary);font-weight:600;">Reclaimable: ${formatBytes(g.wastedBytes)}</span>
+        </div>
+        <div class="dup-list">${rows}</div>
+      </div>`;
+  }).join('');
+}
+
+function toggleDupItem(filePath) {
+  if (dupState.selected.has(filePath)) dupState.selected.delete(filePath);
+  else dupState.selected.add(filePath);
+  renderDuplicates();
+}
+
+function autoSelectDuplicateExtras() {
+  dupState.selected.clear();
+  for (const g of dupState.groups) {
+    // Keep index 0 (oldest original), mark all extra copies for cleanup
+    for (let i = 1; i < g.files.length; i++) {
+      dupState.selected.add(g.files[i].path);
+    }
+  }
+  renderDuplicates();
+  notify(`Auto-selected ${dupState.selected.size} extra duplicate(s) — originals kept safe!`);
+}
+
+function updateDupButtons() {
+  document.getElementById('btnDupAuto').disabled = dupState.groups.length === 0;
+  const delBtn = document.getElementById('btnDupDelete');
+  delBtn.disabled = dupState.selected.size === 0;
+  delBtn.textContent = dupState.selected.size ? `🗑️ Delete Selected (${dupState.selected.size})` : '🗑️ Delete Selected';
+}
+
+function deleteSelectedDuplicates() {
+  const paths = Array.from(dupState.selected);
+  if (!paths.length) return;
+  openConfirmModal(
+    'Delete Duplicate Files',
+    `Permanently delete ${paths.length} selected duplicate file(s)? Originals will remain untouched.`,
+    async () => {
+      try {
+        await api('/api/files', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paths })
+        });
+        notify(`Cleaned up ${paths.length} duplicate file(s)!`);
+        await runDuplicateScan();
+      } catch (err) {
+        notify(err.message, true);
+      }
+    }
+  );
+}
+
+// --- App / Installer Vault (Task 3.2) ---
+const vaultState = { items: [] };
+
+async function openVault() {
+  switchSection('vault');
+  document.getElementById('vaultSearchInput').value = '';
+  document.getElementById('vaultPlatformFilter').value = 'all';
+  await reloadVault();
+}
+
+async function reloadVault() {
+  const grid = document.getElementById('vaultGrid');
+  grid.innerHTML = '<p style="color:var(--text-dim);padding:20px;">Loading installers...</p>';
+  try {
+    const data = await api('/api/vault');
+    vaultState.items = data.items || [];
+    renderVault();
+  } catch (err) {
+    grid.innerHTML = `<p style="color:var(--error);padding:20px;">${esc(err.message)}</p>`;
+  }
+}
+
+function renderVault() {
+  const plat = document.getElementById('vaultPlatformFilter').value;
+  const q = document.getElementById('vaultSearchInput').value.trim().toLowerCase();
+  const filtered = vaultState.items.filter(it =>
+    (plat === 'all' || it.platformTag === plat) &&
+    (!q || it.name.toLowerCase().includes(q))
+  );
+  document.getElementById('vaultCount').textContent = `${filtered.length} installer(s)`;
+  const grid = document.getElementById('vaultGrid');
+  if (!filtered.length) {
+    grid.innerHTML = '<p style="color:var(--text-dim);padding:24px;">No installers found. Click <strong>📤 Upload Installer</strong> to add .exe, .dmg, or .AppImage files.</p>';
+    return;
+  }
+
+  grid.innerHTML = filtered.map(it => {
+    const safePath = esc(it.path.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+    const tagClass = it.platformTag === 'macOS' ? 'target-tag' : (it.platformTag === 'Windows' ? 'active-tag' : 'idle-tag');
+    return `
+      <div class="media-card" style="cursor:default; padding:14px; gap:8px;">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:1.8rem;" aria-hidden="true">📦</span>
+          <span class="pane-badge ${tagClass}">${esc(it.platformTag)}</span>
+        </div>
+        <div class="media-name" title="${esc(it.name)}">${esc(it.name)}</div>
+        <div class="media-sub">${formatBytes(it.size)} • ${esc(it.source)}</div>
+        <div style="display:flex; gap:6px; margin-top:6px;">
+          <a class="btn btn-xs btn-primary" style="flex:1;justify-content:center;text-decoration:none;" href="/api/download?path=${encodeURIComponent(it.path)}">⬇ Download</a>
+          <button class="btn btn-xs btn-danger" title="Delete installer" onclick="deleteVaultItem('${safePath}')">🗑️</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function triggerVaultUpload() {
+  const inp = document.getElementById('hiddenVaultUpload');
+  inp.value = '';
+  inp.onchange = async () => {
+    if (!inp.files.length) return;
+    const fd = new FormData();
+    for (const f of inp.files) fd.append('files', f);
+    try {
+      notify(`Uploading ${inp.files.length} installer(s) to Vault...`);
+      await api('/api/vault/upload', { method: 'POST', body: fd });
+      notify('Installer(s) added to Vault!');
+      await reloadVault();
+    } catch (err) {
+      notify(err.message, true);
+    }
+  };
+  inp.click();
+}
+
+function deleteVaultItem(filePath) {
+  openConfirmModal('Delete Installer', 'Permanently delete this installer file?', async () => {
+    await api('/api/files', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: [filePath] })
+    });
+    notify('Installer deleted');
+    await reloadVault();
+  });
+}
+
+// --- Universal Clipboard & Live WebSocket (Task 3.3) ---
+let liveWs = null;
+
+function connectLiveSocket() {
+  if (liveWs && liveWs.readyState <= 1) return;
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  liveWs = new WebSocket(`${proto}//${location.host}/ws/live`);
+  liveWs.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === 'clipboard') {
+        const area = document.getElementById('clipboardTextarea');
+        if (area && document.activeElement !== area) area.value = msg.text || '';
+        renderClipboardHistory(msg.history || []);
+      } else if (msg.type === 'system') {
+        updateMonitorUI(msg.data);
+      }
+    } catch {}
+  };
+  liveWs.onclose = () => {
+    setTimeout(connectLiveSocket, 4000);
+  };
+}
+
+async function openClipboard() {
+  switchSection('clipboard');
+  connectLiveSocket();
+  await pullHostClipboard();
+}
+
+async function pullHostClipboard() {
+  try {
+    const data = await api('/api/clipboard');
+    document.getElementById('clipboardTextarea').value = data.text || '';
+    renderClipboardHistory(data.history || []);
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+async function pushToHostClipboard() {
+  const text = document.getElementById('clipboardTextarea').value;
+  if (!text.trim()) return notify('Enter or paste some text first', true);
+  try {
+    const data = await api('/api/clipboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text })
+    });
+    renderClipboardHistory(data.history || []);
+    notify('Sent straight to host clipboard!');
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+async function copyBoxToBrowser(explicitText = null) {
+  const text = explicitText ?? document.getElementById('clipboardTextarea').value;
+  if (!text) return notify('Nothing to copy', true);
+  try {
+    await navigator.clipboard.writeText(text);
+    notify('Copied to this device!');
+  } catch {
+    notify('Select the text and press Ctrl+C / Cmd+C', true);
+  }
+}
+
+function renderClipboardHistory(items) {
+  const el = document.getElementById('clipboardHistory');
+  if (!el) return;
+  if (!items.length) {
+    el.innerHTML = '<p style="color:var(--text-dim);font-size:0.82rem;">No clipboard history yet.</p>';
+    return;
+  }
+  el.innerHTML = items.map((h) => `
+    <button class="dup-row" style="width:100%;text-align:left;" onclick="document.getElementById('clipboardTextarea').value = this.dataset.txt; copyBoxToBrowser(this.dataset.txt);" data-txt="${esc(h.text)}">
+      <span aria-hidden="true">📋</span>
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.84rem;">${esc(h.text)}</span>
+      <span class="dim-col">${new Date(h.timestamp).toLocaleTimeString()}</span>
+    </button>
+  `).join('');
+}
+
+// --- Live System Monitor (Task 3.4) ---
+async function openSystemMonitor() {
+  switchSection('monitor');
+  connectLiveSocket();
+  try {
+    const data = await api('/api/system');
+    updateMonitorUI(data);
+    renderMonitorDrives(data.drives || []);
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+function formatUptime(sec) {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return `Uptime: ${h}h ${m}m`;
+}
+
+function updateMonitorUI(d) {
+  if (!d) return;
+  const badge = document.getElementById('cardMonitorBadge');
+  if (badge) badge.textContent = `CPU ${d.cpuLoadPercent}% • RAM ${d.ramPercent}%`;
+
+  const up = document.getElementById('monUptime');
+  if (up) up.textContent = `${d.hostname} • ${d.osName} • ${formatUptime(d.uptimeSec)}`;
+
+  const cards = document.getElementById('monitorCards');
+  if (!cards) return;
+  const batText = d.battery?.hasBattery
+    ? `${d.battery.percent}% ${d.battery.isCharging ? '⚡ Charging' : '🔋 Battery'}`
+    : '🔌 AC Power (Desktop)';
+
+  cards.innerHTML = `
+    <div class="storage-banner" style="margin:0;">
+      <div class="storage-top"><strong>⚙️ CPU Load</strong><span style="color:var(--primary);font-weight:700;">${d.cpuLoadPercent}%</span></div>
+      <div class="progress-track"><div class="progress-fill" style="width:${d.cpuLoadPercent}%"></div></div>
+      <div style="font-size:0.76rem;color:var(--text-dim);margin-top:8px;">${esc(d.cpuBrand)} (${d.cpuCores} cores)</div>
+    </div>
+    <div class="storage-banner" style="margin:0;">
+      <div class="storage-top"><strong>🧠 Memory (RAM)</strong><span style="color:var(--primary);font-weight:700;">${d.ramPercent}%</span></div>
+      <div class="progress-track"><div class="progress-fill" style="width:${d.ramPercent}%"></div></div>
+      <div style="font-size:0.76rem;color:var(--text-dim);margin-top:8px;">${formatBytes(d.ramUsed)} used of ${formatBytes(d.ramTotal)}</div>
+    </div>
+    <div class="storage-banner" style="margin:0;">
+      <div class="storage-top"><strong>🔋 Power / Battery</strong><span style="color:var(--success);font-weight:700;">${batText}</span></div>
+      <div class="progress-track"><div class="progress-fill" style="width:${d.battery?.hasBattery ? d.battery.percent : 100}%"></div></div>
+      <div style="font-size:0.76rem;color:var(--text-dim);margin-top:8px;">${esc(d.osName)} (${esc(d.arch)})</div>
+    </div>
+  `;
+}
+
+function renderMonitorDrives(drives) {
+  const el = document.getElementById('monitorDrives');
+  if (!el) return;
+  el.innerHTML = `<strong style="display:block;margin-bottom:12px;">💾 Per-Drive Storage Health</strong>` +
+    drives.map(dr => `
+      <div style="margin-bottom:12px;">
+        <div class="storage-top" style="margin-bottom:5px;font-size:0.84rem;">
+          <span>${esc(dr.name)} (${esc(dr.mount)})</span>
+          <span style="color:var(--primary);">${formatBytes(dr.freeBytes)} free of ${formatBytes(dr.totalBytes)} (${dr.usePercent}%)</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${dr.usePercent}%"></div></div>
+      </div>
+    `).join('');
+}
+
+// --- Online Machines & Peer Pairing (Milestone 5.1 & 5.2) ---
+async function openMachinesModal() {
+  document.getElementById('machinesModal').classList.add('open');
+  await refreshPeers();
+}
+
+async function refreshPeers() {
+  try {
+    const data = await api('/api/peers');
+    state.peers = data.peers || [];
+    renderMachinesModal();
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+function renderMachinesModal() {
+  const list = document.getElementById('machinesList');
+  if (!list) return;
+  const rows = [
+    `<div class="dup-row ${state.toolsMachineId === 'local' ? 'selected' : ''}" style="border-color:${state.toolsMachineId === 'local' ? 'var(--primary)' : 'transparent'}" onclick="selectToolsMachine('local')">
+      <span>💻</span>
+      <div class="dup-info">
+        <div class="dup-name">${esc(state.server?.hostname || 'This Computer')} <span class="pane-badge active-tag">This PC</span></div>
+        <div class="dup-path">${esc(state.server?.url || 'localhost')}</div>
+      </div>
+    </div>`
+  ];
+
+  for (const pr of state.peers) {
+    const icon = pr.platform === 'darwin' ? '🍏' : '💻';
+    const isSel = state.toolsMachineId === pr.id;
+    rows.push(`
+      <div class="dup-row" style="border-color:${isSel ? 'var(--success)' : 'transparent'}">
+        <span>${icon}</span>
+        <div class="dup-info" onclick="${pr.paired ? `selectToolsMachine('${esc(pr.id)}')` : `prefillPair('${esc(pr.ip)}', ${pr.port})`}">
+          <div class="dup-name">${esc(pr.hostname)} ${pr.paired ? '<span class="pane-badge target-tag">Paired</span>' : '<span class="pane-badge idle-tag">Found on Wi-Fi</span>'}</div>
+          <div class="dup-path">${esc(pr.ip)}:${pr.port} (${esc(pr.platform)})</div>
+        </div>
+        ${pr.paired
+          ? `<button class="btn btn-xs btn-danger" title="Unpair machine" onclick="unpairPeer('${esc(pr.id)}')">✕</button>`
+          : `<button class="btn btn-xs btn-primary" onclick="prefillPair('${esc(pr.ip)}', ${pr.port})">Pair</button>`}
+      </div>
+    `);
+  }
+  list.innerHTML = rows.join('');
+}
+
+function prefillPair(ip, port) {
+  document.getElementById('pairIpInput').value = ip;
+  document.getElementById('pairPortInput').value = port || 8080;
+  document.getElementById('pairPinInput').focus();
+}
+
+async function pairRemoteMachine() {
+  const ip = document.getElementById('pairIpInput').value.trim();
+  const port = Number(document.getElementById('pairPortInput').value) || 8080;
+  const pin = document.getElementById('pairPinInput').value.trim();
+  if (!ip) return notify('Enter the remote computer IP address (e.g. 192.168.18.243)', true);
+  try {
+    notify(`Connecting to ${ip}:${port}...`);
+    const res = await api('/api/peers/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ip, port, pin })
+    });
+    notify(`Paired with ${res.peer.hostname}! Select it in any pane dropdown.`);
+    document.getElementById('pairPinInput').value = '';
+    await refreshPeers();
+    renderPanes();
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+async function unpairPeer(id) {
+  await api(`/api/peers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (state.toolsMachineId === id) state.toolsMachineId = 'local';
+  state.panes.forEach(p => { if (p.machineId === id) { p.machineId = 'local'; p.source = 'local'; } });
+  await refreshPeers();
+  renderPanes();
+  notify('Machine unpaired');
+}
+
+async function selectToolsMachine(machineId) {
+  state.toolsMachineId = machineId;
+  const prefix = apiPrefix(machineId);
+  try {
+    const data = await api(`${prefix}/api/drives`);
+    state.peerCache.set(machineId, data);
+    updateToolsStorageBanner(data);
+    const label = machineId === 'local'
+      ? `Online • ${state.server?.hostname}`
+      : `Online • ${state.peers.find(p => p.id === machineId)?.hostname || 'Peer'}`;
+    document.getElementById('hostStatus').textContent = label;
+    renderMachinesModal();
+    notify(`Tools switched to ${label.replace('Online • ', '')}`);
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+async function switchPaneMachine(paneId, machineId) {
+  if (machineId === '__pair__') {
+    renderPanes();
+    return openMachinesModal();
+  }
+  const pane = getPane(paneId);
+  pane.machineId = machineId;
+  pane.source = machineId === 'local' ? 'local' : 'peer';
+  try {
+    let driveData = state.peerCache.get(machineId);
+    if (!driveData) {
+      driveData = await api(`${apiPrefix(machineId)}/api/drives`);
+      state.peerCache.set(machineId, driveData);
+    }
+    const firstMount = driveData.drives?.[0]?.mount || '/';
+    pane.path = firstMount;
+    pane.tabs = [firstMount];
+    pane.activeTabIdx = 0;
+    await loadPaneDirectory(paneId);
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+init();
