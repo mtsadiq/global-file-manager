@@ -34,7 +34,7 @@
 - [x] **4.1 System Tray / Menu Bar & Smart PIN Control Window:** Build the silent background Tray/Menu Bar icon and standalone Electron desktop window (`src/desktop/main.js`) with minimize-to-tray, Copy Wi-Fi Address, PIN display, and Quit.
 - [x] **4.2 Smart First-Run Auto-Downloader Launcher (Chris Titus Style):** Create Windows PowerShell (`scripts/launch.ps1`) and Mac/Linux (`scripts/launch.sh`) launchers that detect if core files are already installed (*"Click OK to open"*) or auto-download required core files on first run.
 - [x] **4.3 GitHub Actions Release Pipeline:** Create `.github/workflows/release.yml` to automatically compile and publish Windows (`.exe`), macOS (`.dmg` for Apple Silicon & Intel), and Linux/Chromebook (`.AppImage`) installers on release tags.
-- [ ] **4.4 End-to-End Verification:** Test full LAN workflow across Windows PC, MacBook (`192.168.18.243`), and mobile browser, and finalize release documentation.
+- [x] **4.4 End-to-End Verification & Windows Firewall Auto-Permission:** Verified live PC ↔ Mac pairing, added automatic NSIS Windows Firewall setup (`build/installer.nsh`) + 1-click `🛡️ Allow Wi-Fi Access` UAC permission button in the app, and published `v1.0.1` releases.
 
 ---
 

@@ -294,8 +294,9 @@
         <button class="btn btn-xs btn-danger" onclick="updatePinSettings({ kickAll: true })">Kick All</button>
       </div>
     </div>
-    <div class="modal-actions">
-      <button class="btn btn-primary" onclick="closeModal('pinSettingsModal')">Done</button>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:10px;">
+      <button class="btn btn-xs" id="btnWinFirewall" style="display:none;" title="Grant Windows Firewall permission so Mac/phones can connect" onclick="grantWindowsFirewall()">🛡️ Allow Wi-Fi Access</button>
+      <button class="btn btn-primary" style="margin-left:auto;" onclick="closeModal('pinSettingsModal')">Done</button>
     </div>
   </div>
 </div>

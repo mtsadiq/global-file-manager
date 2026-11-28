@@ -1014,6 +1014,8 @@ async function openPinSettingsModal() {
     document.getElementById('currentPinDisplay').textContent = auth.pinEnabled ? auth.pin.split('').join(' ') : 'OFF';
     document.getElementById('lanUrlText').innerHTML = `LAN: <code style="color:var(--primary)">${esc(qr.url)}</code> &nbsp;|&nbsp; mDNS: <code style="color:var(--primary)">${esc(qr.mdnsUrl)}</code>`;
     document.getElementById('qrImage').src = qr.qrDataUrl;
+    const fwBtn = document.getElementById('btnWinFirewall');
+    if (fwBtn) fwBtn.style.display = state.server?.platform === 'win32' ? 'inline-flex' : 'none';
     document.getElementById('pinSettingsModal').classList.add('open');
   } catch (err) {
     notify(err.message, true);
@@ -1030,6 +1032,16 @@ async function updatePinSettings(payload) {
     document.getElementById('togglePinEnabled').checked = res.pinEnabled;
     document.getElementById('currentPinDisplay').textContent = res.pinEnabled ? res.pin.split('').join(' ') : 'OFF';
     notify(payload.kickAll ? 'Disconnected all remote browsers' : 'PIN settings updated');
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+async function grantWindowsFirewall() {
+  try {
+    notify('Click "Yes" on the Windows permission popup...');
+    await api('/api/system/firewall', { method: 'POST' });
+    notify('Windows Firewall rule added! Other devices can connect now.');
   } catch (err) {
     notify(err.message, true);
   }

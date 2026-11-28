@@ -1,6 +1,8 @@
 import os from 'node:os';
+import { execFile } from 'node:child_process';
 import si from 'systeminformation';
 import { scanDrives } from './drives.js';
+import { isLocalRequest } from './auth.js';
 
 let staticInfo = null;
 
@@ -68,6 +70,25 @@ export function registerMonitorRoutes(app, { broadcast, getClientCount }) {
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
+  });
+
+  // One-click Windows Firewall Allow popup (triggers standard Windows UAC Yes/No prompt; localhost only)
+  app.post('/api/system/firewall', (req, res) => {
+    if (!isLocalRequest(req)) {
+      return res.status(403).json({ error: 'Only allowed from the host computer' });
+    }
+    if (process.platform !== 'win32') {
+      return res.json({ status: 'ok', message: 'Not needed on this operating system' });
+    }
+    const cmd = 'New-NetFirewallRule -DisplayName "Global File Manager (Port 8080)" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private -ErrorAction SilentlyContinue';
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-Command', `Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile','-Command','${cmd}'`],
+      (err) => {
+        if (err) return res.status(500).json({ error: 'Permission prompt was cancelled or failed' });
+        res.json({ status: 'ok', message: 'Firewall permission granted for Wi-Fi!' });
+      }
+    );
   });
 
   return {
