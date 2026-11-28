@@ -1,0 +1,119 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile, spawn } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
+import { isLocalRequest } from './auth.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PKG_PATH = path.resolve(__dirname, '../../package.json');
+const REPO_SLUG = 'mtsadiq/global-file-manager';
+
+function getCurrentVersion() {
+  try {
+    return JSON.parse(fs.readFileSync(PKG_PATH, 'utf8')).version || '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
+
+function compareSemver(a, b) {
+  const pa = String(a).replace(/^v/i, '').split('.').map(Number);
+  const pb = String(b).replace(/^v/i, '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function pickAssetForPlatform(assets = []) {
+  const plat = process.platform;
+  const arch = process.arch;
+
+  if (plat === 'win32') {
+    return assets.find((a) => a.name.toLowerCase().endsWith('.exe'));
+  }
+  if (plat === 'darwin') {
+    if (arch === 'arm64') {
+      return assets.find((a) => /arm64\.dmg$/i.test(a.name));
+    }
+    return assets.find((a) => /\.dmg$/i.test(a.name) && !/arm64/i.test(a.name));
+  }
+  return assets.find((a) => /\.appimage$/i.test(a.name)) || assets.find((a) => /\.deb$/i.test(a.name));
+}
+
+export async function checkForUpdate() {
+  const currentVersion = getCurrentVersion();
+  const res = await fetch(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`, {
+    headers: { 'User-Agent': 'Global-File-Manager' },
+    signal: AbortSignal.timeout(8000)
+  });
+  if (!res.ok) throw new Error(`GitHub check failed (${res.status})`);
+  const release = await res.json();
+  const latestVersion = String(release.tag_name || '').replace(/^v/i, '');
+  const updateAvailable = compareSemver(latestVersion, currentVersion) > 0;
+  const asset = pickAssetForPlatform(release.assets || []);
+
+  return {
+    currentVersion,
+    latestVersion,
+    updateAvailable,
+    releaseUrl: release.html_url,
+    notes: release.body || '',
+    asset: asset ? { name: asset.name, size: asset.size, downloadUrl: asset.browser_download_url } : null
+  };
+}
+
+export function registerUpdateRoutes(app) {
+  app.get('/api/update/check', async (_req, res) => {
+    try {
+      const info = await checkForUpdate();
+      res.json(info);
+    } catch (err) {
+      res.status(502).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/update/install', async (req, res) => {
+    if (!isLocalRequest(req)) {
+      return res.status(403).json({ error: 'Updates can only be installed from the host computer' });
+    }
+    try {
+      const info = await checkForUpdate();
+      if (!info.asset?.downloadUrl) {
+        return res.status(404).json({ error: 'No matching installer found for this OS' });
+      }
+
+      const targetDir = process.platform === 'linux' ? path.join(os.homedir(), 'Downloads') : os.tmpdir();
+      const outPath = path.join(targetDir, info.asset.name);
+
+      const dl = await fetch(info.asset.downloadUrl, {
+        headers: { 'User-Agent': 'Global-File-Manager' },
+        redirect: 'follow'
+      });
+      if (!dl.ok || !dl.body) throw new Error(`Download failed (${dl.status})`);
+      await pipeline(Readable.fromWeb(dl.body), fs.createWriteStream(outPath));
+
+      if (process.platform === 'win32') {
+        // Launch NSIS installer detached and quit current app so it replaces cleanly & reopens
+        spawn(outPath, [], { detached: true, stdio: 'ignore' }).unref();
+        res.json({ status: 'ok', message: 'Installer launched! Updating Global File Manager...', file: outPath });
+        setTimeout(() => process.exit(0), 1200);
+      } else if (process.platform === 'darwin') {
+        execFile('open', [outPath]);
+        res.json({ status: 'ok', message: 'Opened macOS .dmg installer! Drag to Applications to update.', file: outPath });
+      } else {
+        try { fs.chmodSync(outPath, 0o755); } catch {}
+        spawn(outPath, [], { detached: true, stdio: 'ignore' }).unref();
+        res.json({ status: 'ok', message: `Downloaded and launched ${info.asset.name}!`, file: outPath });
+        setTimeout(() => process.exit(0), 1200);
+      }
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+}

@@ -108,6 +108,70 @@ async function init() {
     document.getElementById('firstRunPinModal').classList.add('open');
     document.getElementById('firstRunPinInput').select();
   }
+
+  // Background auto-update check on localhost
+  if (authStatus.isLocal) {
+    setTimeout(() => checkUpdatesSilent(), 4000);
+  }
+}
+
+let latestUpdateInfo = null;
+
+async function checkUpdatesSilent() {
+  try {
+    const info = await api('/api/update/check');
+    latestUpdateInfo = info;
+    if (info.updateAvailable) {
+      const btn = document.getElementById('btnUpdateAvailable');
+      if (btn) {
+        btn.textContent = `⬆️ Update v${info.latestVersion}`;
+        btn.style.display = 'inline-flex';
+      }
+    }
+  } catch {}
+}
+
+async function checkUpdatesManual() {
+  notify('Checking GitHub for updates...');
+  try {
+    const info = await api('/api/update/check');
+    latestUpdateInfo = info;
+    if (info.updateAvailable) {
+      closeModal('pinSettingsModal');
+      openUpdateModal();
+    } else {
+      notify(`You are up to date! (v${info.currentVersion})`);
+    }
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
+
+function openUpdateModal() {
+  if (!latestUpdateInfo) return;
+  document.getElementById('updateModalTitle').textContent = `⬆️ Update to v${latestUpdateInfo.latestVersion}`;
+  document.getElementById('updateModalInfo').textContent =
+    `Current: v${latestUpdateInfo.currentVersion} → New: v${latestUpdateInfo.latestVersion}` +
+    (latestUpdateInfo.asset ? ` (${latestUpdateInfo.asset.name}, ${formatBytes(latestUpdateInfo.asset.size)})` : '');
+  document.getElementById('updateProgressNote').textContent = '';
+  document.getElementById('btnInstallUpdateNow').disabled = false;
+  document.getElementById('updateModal').classList.add('open');
+}
+
+async function installUpdateNow() {
+  const btn = document.getElementById('btnInstallUpdateNow');
+  const note = document.getElementById('updateProgressNote');
+  btn.disabled = true;
+  note.textContent = 'Downloading installer from GitHub... Please wait.';
+  try {
+    const res = await api('/api/update/install', { method: 'POST' });
+    note.textContent = res.message || 'Installer launched!';
+    notify(res.message || 'Update installer launched!');
+  } catch (err) {
+    btn.disabled = false;
+    note.textContent = err.message;
+    notify(err.message, true);
+  }
 }
 
 async function saveFirstRunPin() {

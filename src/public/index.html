@@ -23,6 +23,7 @@
   </nav>
 
   <div class="topbar-right">
+    <button class="btn btn-xs btn-accent" id="btnUpdateAvailable" style="display:none;" title="New version available — click to download & install" onclick="openUpdateModal()">⬆️ Update</button>
     <button class="btn btn-xs" id="btnPinSettings" style="display:none;" title="View 4-digit PIN, QR Code & Wi-Fi security settings" onclick="openPinSettingsModal()">🔐 PIN & QR</button>
     <button class="btn btn-xs" id="btnLogout" style="display:none;" title="Lock workspace and require PIN" onclick="logoutSession()">🔒 Lock</button>
   </div>
@@ -294,8 +295,9 @@
         <button class="btn btn-xs btn-danger" onclick="updatePinSettings({ kickAll: true })">Kick All</button>
       </div>
     </div>
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:10px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap;">
       <button class="btn btn-xs" id="btnWinFirewall" style="display:none;" title="Grant Windows Firewall permission so Mac/phones can connect" onclick="grantWindowsFirewall()">🛡️ Allow Wi-Fi Access</button>
+      <button class="btn btn-xs" title="Check GitHub for a newer version" onclick="checkUpdatesManual()">🔄 Check Updates</button>
       <button class="btn btn-primary" style="margin-left:auto;" onclick="closeModal('pinSettingsModal')">Done</button>
     </div>
   </div>
@@ -360,6 +362,19 @@
     <div class="modal-actions">
       <button class="btn" onclick="closeModal('ftpModal')">Cancel</button>
       <button class="btn btn-accent" onclick="connectFtpServer()">Connect & Open Pane</button>
+    </div>
+  </div>
+</div>
+
+<!-- In-App Auto-Update Modal -->
+<div id="updateModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+  <div class="modal-card">
+    <h2 id="updateModalTitle">⬆️ Update Available</h2>
+    <p id="updateModalInfo">A newer version of Global File Manager is ready.</p>
+    <div id="updateProgressNote" style="font-size:0.82rem; color:var(--primary); margin-bottom:12px;"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="closeModal('updateModal')">Later</button>
+      <button class="btn btn-accent" id="btnInstallUpdateNow" onclick="installUpdateNow()">⬇️ Download & Install</button>
     </div>
   </div>
 </div>

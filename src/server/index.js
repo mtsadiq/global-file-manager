@@ -14,6 +14,7 @@ import { registerClipboardRoutes } from './clipboard.js';
 import { registerMonitorRoutes } from './monitor.js';
 import { registerPeerRoutes } from './peers.js';
 import { registerFtpRoutes } from './ftp.js';
+import { registerUpdateRoutes } from './updater.js';
 import { requireAuth, registerAuthRoutes, getAuthSummary, isAuthenticated } from './auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -85,6 +86,7 @@ export function startServer(port = Number(process.env.PORT) || 8080) {
     getMdnsPeers: () => mdns.getPeers()
   });
   registerFtpRoutes(app);
+  registerUpdateRoutes(app);
 
   app.get('/api/qr', async (_req, res) => {
     try {
