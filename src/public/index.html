@@ -51,7 +51,7 @@
         <button class="btn btn-xs" id="btnSelectMode" onclick="toggleSelectMode()" title="Toggle multi-select checkboxes">☑ Select</button>
         <button class="btn btn-xs" id="btnSelectAll" onclick="selectAllInActivePane()" title="Select all items in Active Pane">All</button>
         <button class="btn btn-xs" id="btnZipSelected" onclick="downloadSelectedZip()" disabled title="Download selected items as ZIP">📦 ZIP</button>
-        <button class="btn btn-xs btn-danger" id="btnDeleteSelected" onclick="deleteSelectedInActivePane()" disabled title="Delete selected items (Delete)">🗑️</button>
+        <button class="btn btn-xs btn-danger" id="btnDeleteSelected" onclick="deleteSelectedInActivePane()" disabled aria-label="Delete selected items" title="Delete selected items (Delete)">🗑️</button>
         <button class="btn btn-xs" onclick="refreshAllPanes()" aria-label="Refresh all panes" title="Refresh all panes">🔄</button>
       </div>
     </div>
@@ -203,7 +203,7 @@
       </div>
     </div>
     <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:16px; margin-bottom:16px;">
-      <textarea id="clipboardTextarea" rows="7" placeholder="Type or paste text here to send to the host computer, or press Ctrl+C on the host computer to see it appear here live..." style="width:100%; background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:12px; color:var(--text); font-size:0.92rem; resize:vertical;"></textarea>
+      <textarea id="clipboardTextarea" rows="7" aria-label="Universal clipboard text" placeholder="Type or paste text here to send to the host computer, or press Ctrl+C on the host computer to see it appear here live..." style="width:100%; background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:12px; color:var(--text); font-size:0.92rem; resize:vertical;"></textarea>
     </div>
     <div style="background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px;">
       <strong style="font-size:0.86rem; color:var(--text-dim); display:block; margin-bottom:10px;">Recent Snippets (Click to copy)</strong>
@@ -305,7 +305,7 @@
   <div class="modal-card">
     <h2 id="inputModalTitle">Enter Name</h2>
     <p id="inputModalHint"></p>
-    <input class="modal-input" id="inputModalField" type="text">
+    <input class="modal-input" id="inputModalField" type="text" aria-label="Input value">
     <div class="modal-actions">
       <button class="btn" onclick="closeModal('inputModal')">Cancel</button>
       <button class="btn btn-primary" id="inputModalConfirm">Confirm</button>
@@ -323,9 +323,9 @@
     <div style="background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:14px;">
       <strong style="font-size:0.82rem; display:block; margin-bottom:8px;">➕ Pair a MacBook / PC by IP & PIN</strong>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
-        <input id="pairIpInput" class="modal-input" style="flex:2; min-width:140px; margin:0;" placeholder="IP e.g. 192.168.18.243">
-        <input id="pairPortInput" class="modal-input" style="width:76px; margin:0;" value="8080" placeholder="Port">
-        <input id="pairPinInput" class="modal-input" style="width:84px; margin:0;" maxlength="4" placeholder="PIN">
+        <input id="pairIpInput" class="modal-input" style="flex:2; min-width:140px; margin:0;" aria-label="Remote computer IP address" placeholder="IP e.g. 192.168.18.243">
+        <input id="pairPortInput" class="modal-input" style="width:76px; margin:0;" value="8080" aria-label="Remote computer port" placeholder="Port">
+        <input id="pairPinInput" class="modal-input" style="width:84px; margin:0;" maxlength="4" aria-label="Remote computer 4-digit PIN" placeholder="PIN">
         <button class="btn btn-primary" onclick="pairRemoteMachine()">Pair</button>
       </div>
     </div>
@@ -343,19 +343,19 @@
     <h2 id="ftpModalTitle">🌐 Connect FTP / SFTP Server</h2>
     <p>Open any FTP, FTPS, or SFTP server inside any pane (just like FileZilla) for direct PC ↔ Mac ↔ FTP transfers.</p>
     <div style="display:flex; gap:8px; margin-bottom:10px;">
-      <select id="ftpProto" class="modal-input" style="width:110px; margin:0;" onchange="document.getElementById('ftpPort').value = this.value === 'sftp' ? '22' : '21'">
+      <select id="ftpProto" class="modal-input" style="width:110px; margin:0;" aria-label="FTP or SFTP protocol" onchange="document.getElementById('ftpPort').value = this.value === 'sftp' ? '22' : '21'">
         <option value="sftp">SFTP</option>
         <option value="ftp">FTP</option>
         <option value="ftps">FTPS</option>
       </select>
-      <input id="ftpHost" class="modal-input" style="flex:1; margin:0;" placeholder="Host (e.g. ftp.example.com)">
-      <input id="ftpPort" class="modal-input" style="width:74px; margin:0;" value="22" placeholder="Port">
+      <input id="ftpHost" class="modal-input" style="flex:1; margin:0;" aria-label="FTP or SFTP host address" placeholder="Host (e.g. ftp.example.com)">
+      <input id="ftpPort" class="modal-input" style="width:74px; margin:0;" value="22" aria-label="FTP or SFTP port" placeholder="Port">
     </div>
     <div style="display:flex; gap:8px; margin-bottom:10px;">
-      <input id="ftpUser" class="modal-input" style="flex:1; margin:0;" placeholder="Username">
-      <input id="ftpPass" type="password" class="modal-input" style="flex:1; margin:0;" placeholder="Password">
+      <input id="ftpUser" class="modal-input" style="flex:1; margin:0;" aria-label="FTP or SFTP username" placeholder="Username">
+      <input id="ftpPass" type="password" class="modal-input" style="flex:1; margin:0;" aria-label="FTP or SFTP password" placeholder="Password">
     </div>
-    <input id="ftpName" class="modal-input" placeholder="Friendly Label (optional, e.g. Web Hosting)">
+    <input id="ftpName" class="modal-input" aria-label="Friendly server label" placeholder="Friendly Label (optional, e.g. Web Hosting)">
     <div class="modal-actions">
       <button class="btn" onclick="closeModal('ftpModal')">Cancel</button>
       <button class="btn btn-accent" onclick="connectFtpServer()">Connect & Open Pane</button>

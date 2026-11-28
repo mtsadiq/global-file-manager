@@ -18,7 +18,7 @@
 - [x] **2.2 Production Multi-Pane Workspace & Right-Click Menu:** Build the real dark-navy Multi-Pane UI (1 / 2 / 4 / 6 panes, Drive Bars, Folder Tabs, Collapsible Tree, Details with live folder sizes, Grid view, right-click context menu with Sync/Copy/Move/Download/Rename/Delete, and PIN unlock screen).
 - [x] **2.3 Drag-and-Drop Upload, Multi-Select & ZIP Download:** Wire up live file transfers, upload progress bar, new folder/rename/delete modals, and multi-select ZIP downloads.
 - [x] **2.4 Media Explorers (Image, Video, Audio):** Implement `/api/media` and `/api/thumbnail` on the backend, plus the Image gallery with keyboard lightbox, Video streaming viewer, and Audio player UI.
-- [ ] **2.5 UI/UX Final Review Checkpoint:** Once the user confirms the UI is fixed/final and production UI files are created, ask the user whether they would like to consult `ui-reviewer.md` (run the `ui-reviewer` audit) for final feedback before locking the UI.
+- [x] **2.5 UI/UX Final Review Checkpoint:** Consulted `ui-reviewer.md` on all production UI files (`index.html`, `styles.css`, `app.js`) and fixed every finding (filter focus preservation, scoped `Tab` shortcut, Grid View folder sizes, WCAG AA labels & keyboard modals, mobile toolbar polish).
 
 ---
 

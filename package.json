@@ -1,6 +1,8 @@
 {
   "name": "global-file-manager",
-  "version": "0.2.0",
+  "version": "1.0.0",
+  "author": "Muhammad Tanveer Sadiq <mtsadiq@users.noreply.github.com>",
+  "homepage": "https://github.com/mtsadiq/global-file-manager",
   "description": "Open-source cross-platform multi-pane local network & FTP/SFTP file manager for Windows, macOS, Linux, and mobile browsers.",
   "type": "module",
   "main": "src/desktop/main.js",
@@ -8,9 +10,9 @@
     "start": "node src/server/index.js",
     "dev": "node --watch src/server/index.js",
     "desktop": "electron src/desktop/main.js",
-    "dist:win": "electron-builder --win",
-    "dist:mac": "electron-builder --mac",
-    "dist:linux": "electron-builder --linux"
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:linux": "electron-builder --linux --publish never"
   },
   "build": {
     "appId": "com.globalfilemanager.app",

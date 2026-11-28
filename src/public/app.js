@@ -259,7 +259,14 @@ function renderPanes() {
   const grid = document.getElementById('panesGrid');
   const mobileBar = document.getElementById('mobilePaneBar');
 
-  // Preserve scroll positions for each pane's file list & folder tree
+  // Preserve scroll positions AND active filter input focus/cursor
+  const activeFilterEl = document.activeElement?.classList?.contains('pane-filter') ? document.activeElement : null;
+  const savedFilterFocus = activeFilterEl ? {
+    paneId: Number(activeFilterEl.closest('.pane')?.dataset.paneId),
+    start: activeFilterEl.selectionStart,
+    end: activeFilterEl.selectionEnd
+  } : null;
+
   const savedScroll = new Map();
   grid.querySelectorAll('.pane[data-pane-id]').forEach((el) => {
     const id = Number(el.dataset.paneId);
@@ -449,8 +456,9 @@ function renderPanes() {
         : '';
       const tiles = filtered.map(e => {
         const isSel = p.selectedPaths.has(e.path);
-        const fsizeInfo = state.folderSizes.get(e.path);
-        const sizeLabel = e.isDirectory ? (fsizeInfo ? formatBytes(fsizeInfo.totalBytes) : 'Folder') : formatBytes(e.size);
+        const cacheKey = `${p.machineId}:${e.path}`;
+        const fsizeInfo = state.folderSizes.get(cacheKey);
+        const sizeLabel = e.isDirectory ? (fsizeInfo ? formatBytes(fsizeInfo.totalBytes) + (fsizeInfo.truncated ? '+' : '') : 'Folder') : formatBytes(e.size);
         const escapedPath = esc(e.path.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
         return `
           <button class="grid-item-btn ${isSel ? 'selected' : ''}"
@@ -514,6 +522,15 @@ function renderPanes() {
       const treeEl = paneEl.querySelector('.pane-tree');
       if (contentEl) contentEl.scrollTop = prev.content;
       if (treeEl) treeEl.scrollTop = prev.tree;
+    }
+
+    // Restore filter input focus & cursor position while typing
+    if (savedFilterFocus && savedFilterFocus.paneId === p.id) {
+      const fInput = paneEl.querySelector('.pane-filter');
+      if (fInput) {
+        fInput.focus();
+        try { fInput.setSelectionRange(savedFilterFocus.start, savedFilterFocus.end); } catch {}
+      }
     }
   }
 }
@@ -917,10 +934,19 @@ function setupGlobalClicks() {
   });
 }
 
-// --- Commander Keyboard Shortcuts ---
+// --- Commander Keyboard Shortcuts & Modal Escape/Enter ---
 function setupKeyboardShortcuts() {
   document.addEventListener('keydown', (e) => {
+    const openModal = document.querySelector('.modal-overlay.open');
+    if (e.key === 'Escape' && openModal && openModal.id !== 'pinLockModal') {
+      openModal.classList.remove('open');
+      return;
+    }
+    if (openModal) return;
     if (e.target.matches('input, textarea, select')) return;
+    const inWorkspace = document.getElementById('sec-workspace')?.classList.contains('active');
+    if (!inWorkspace) return;
+
     if (e.key === 'Tab' && state.layout > 1) {
       e.preventDefault();
       selectPane((state.activePaneId % state.layout) + 1);
@@ -1022,7 +1048,7 @@ function openInputModal(title, hint, defaultVal, onConfirm) {
   const field = document.getElementById('inputModalField');
   field.value = defaultVal;
   const confirmBtn = document.getElementById('inputModalConfirm');
-  confirmBtn.onclick = async () => {
+  const submit = async () => {
     try {
       await onConfirm(field.value);
       closeModal('inputModal');
@@ -1030,6 +1056,8 @@ function openInputModal(title, hint, defaultVal, onConfirm) {
       notify(err.message, true);
     }
   };
+  confirmBtn.onclick = submit;
+  field.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); submit(); } };
   document.getElementById('inputModal').classList.add('open');
   field.focus();
   field.select();
@@ -1327,7 +1355,7 @@ function renderVault() {
         <div class="media-sub">${formatBytes(it.size)} • ${esc(it.source)}</div>
         <div style="display:flex; gap:6px; margin-top:6px;">
           <a class="btn btn-xs btn-primary" style="flex:1;justify-content:center;text-decoration:none;" href="/api/download?path=${encodeURIComponent(it.path)}">⬇ Download</a>
-          <button class="btn btn-xs btn-danger" title="Delete installer" onclick="deleteVaultItem('${safePath}')">🗑️</button>
+          <button class="btn btn-xs btn-danger" aria-label="Delete installer" title="Delete installer" onclick="deleteVaultItem('${safePath}')">🗑️</button>
         </div>
       </div>`;
   }).join('');
@@ -1554,7 +1582,7 @@ function renderMachinesModal() {
           <div class="dup-path">${esc(pr.ip)}:${pr.port} (${esc(pr.platform)})</div>
         </div>
         ${pr.paired
-          ? `<button class="btn btn-xs btn-danger" title="Unpair machine" onclick="unpairPeer('${esc(pr.id)}')">✕</button>`
+          ? `<button class="btn btn-xs btn-danger" aria-label="Unpair machine" title="Unpair machine" onclick="unpairPeer('${esc(pr.id)}')">✕</button>`
           : `<button class="btn btn-xs btn-primary" onclick="prefillPair('${esc(pr.ip)}', ${pr.port})">Pair</button>`}
       </div>
     `);

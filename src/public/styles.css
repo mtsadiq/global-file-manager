@@ -30,8 +30,8 @@ body {
   overflow-x: hidden;
 }
 
-button, input, select { font-family: inherit; color: inherit; }
-button:focus-visible, input:focus-visible, select:focus-visible {
+button, input, select, textarea { font-family: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -149,15 +149,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 .pane.drag-over .drop-overlay { display: flex; }
 
-/* Contextual Selection Bar & Upload Progress Bar */
-.selection-bar {
-  display: none; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  background: var(--card); border: 1px solid var(--primary-dim); border-radius: 10px;
-  padding: 8px 12px; margin-bottom: 10px;
-}
-.selection-bar.active { display: flex; }
-.selection-count { font-size: 0.82rem; font-weight: 700; color: var(--primary); }
-
+/* Upload Progress Bar */
 .upload-progress-bar {
   display: none; background: var(--surface); border: 1px solid var(--primary-dim);
   border-radius: 10px; padding: 10px 14px; margin-bottom: 10px;
@@ -434,6 +426,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   .status-text { display: none; }
   .dashboard-grid { grid-template-columns: 1fr; }
   .mobile-pane-bar { display: flex; }
+  .action-bar { padding: 6px 8px; gap: 6px; }
+  .action-group { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .action-group::-webkit-scrollbar { display: none; }
   .panes-grid.layout-2, .panes-grid.layout-4, .panes-grid.layout-6 {
     grid-template-columns: 1fr !important;
     grid-template-rows: auto !important;
@@ -444,4 +439,5 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 @media (max-width: 600px) {
   .mode-tabs { order: 3; width: 100%; justify-content: center; }
+  .lightbox-nav { font-size: 1.2rem; padding: 6px 10px; }
 }
