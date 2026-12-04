@@ -5,6 +5,8 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { resolveSafePath } from './drives.js';
+import { createSessionToken } from './auth.js';
+import { getLanIp } from './network.js';
 
 const DATA_DIR = process.env.GFM_DATA_DIR || path.join(os.homedir(), '.global-file-manager');
 const PEERS_PATH = path.join(DATA_DIR, 'peers.json');
@@ -34,7 +36,7 @@ function getPeerById(id) {
   return pairedPeers.find((p) => p.id === id) || null;
 }
 
-export function registerPeerRoutes(app, { getMdnsPeers }) {
+export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, hostname: localHostname = os.hostname() }) {
   // 1. List paired + mDNS auto-discovered peers (auto-updating IP if a paired peer moved)
   app.get('/api/peers', (_req, res) => {
     const mdnsList = getMdnsPeers();
@@ -131,6 +133,29 @@ export function registerPeerRoutes(app, { getMdnsPeers }) {
       pairedPeers.push(record);
       savePairedPeers(pairedPeers);
 
+      // Two-way automatic pairing: register this machine back on the remote peer
+      try {
+        const reverseToken = createSessionToken();
+        const myIp = getLanIp();
+        if (myIp && myIp !== '127.0.0.1') {
+          await fetch(`${baseUrl}/api/peers/register-reverse`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-gfm-token': authData.token
+            },
+            body: JSON.stringify({
+              hostname: localHostname,
+              ip: myIp,
+              port: localPort,
+              platform: process.platform,
+              token: reverseToken
+            }),
+            signal: AbortSignal.timeout(4000)
+          }).catch(() => {});
+        }
+      } catch {}
+
       res.json({
         status: 'ok',
         peer: { id: record.id, hostname: record.hostname, ip: record.ip, port: record.port, platform: record.platform, url: record.url, paired: true }
@@ -138,6 +163,25 @@ export function registerPeerRoutes(app, { getMdnsPeers }) {
     } catch (err) {
       res.status(502).json({ error: `Connection failed: ${err.message}` });
     }
+  });
+
+  // 2b. Accept automatic reverse-pairing from a peer that just authenticated with our PIN
+  app.post('/api/peers/register-reverse', (req, res) => {
+    const ip = String(req.body?.ip || '').trim();
+    const port = Number(req.body?.port) || 8080;
+    const hostname = String(req.body?.hostname || ip).trim();
+    const platform = String(req.body?.platform || 'unknown').trim();
+    const token = String(req.body?.token || '').trim();
+    if (!ip || !token) return res.status(400).json({ error: 'Invalid reverse-pair payload' });
+
+    const id = peerIdFor(ip, port);
+    const record = { id, hostname, ip, port, platform, url: `http://${ip}:${port}`, token };
+    pairedPeers = pairedPeers.filter(
+      (p) => p.id !== id && (!hostname || p.hostname?.toLowerCase() !== hostname.toLowerCase())
+    );
+    pairedPeers.push(record);
+    savePairedPeers(pairedPeers);
+    res.json({ status: 'ok', peer: { id, hostname, ip, port, platform, url: record.url, paired: true } });
   });
 
   // 3. Remove a paired peer

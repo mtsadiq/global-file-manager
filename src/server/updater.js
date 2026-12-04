@@ -68,6 +68,8 @@ export async function checkForUpdate() {
   };
 }
 
+let downloadState = { active: false, downloaded: 0, total: 0, percent: 0, speedBps: 0 };
+
 export function registerUpdateRoutes(app) {
   app.get('/api/update/check', async (_req, res) => {
     try {
@@ -76,6 +78,10 @@ export function registerUpdateRoutes(app) {
     } catch (err) {
       res.status(502).json({ error: err.message });
     }
+  });
+
+  app.get('/api/update/progress', (_req, res) => {
+    res.json(downloadState);
   });
 
   app.post('/api/update/install', async (req, res) => {
@@ -96,7 +102,42 @@ export function registerUpdateRoutes(app) {
         redirect: 'follow'
       });
       if (!dl.ok || !dl.body) throw new Error(`Download failed (${dl.status})`);
-      await pipeline(Readable.fromWeb(dl.body), fs.createWriteStream(outPath));
+
+      const total = Number(dl.headers.get('content-length')) || info.asset.size || 0;
+      const startedAt = Date.now();
+      let downloaded = 0;
+      downloadState = { active: true, downloaded: 0, total, percent: 0, speedBps: 0 };
+
+      const outStream = fs.createWriteStream(outPath);
+      const reader = dl.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          downloaded += value.byteLength;
+          const elapsedSec = Math.max(0.1, (Date.now() - startedAt) / 1000);
+          downloadState = {
+            active: true,
+            downloaded,
+            total,
+            percent: total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : 0,
+            speedBps: Math.round(downloaded / elapsedSec)
+          };
+          if (!outStream.write(Buffer.from(value))) {
+            await new Promise((resolve) => outStream.once('drain', resolve));
+          }
+        }
+        await new Promise((resolve, reject) => {
+          outStream.on('finish', resolve);
+          outStream.on('error', reject);
+          outStream.end();
+        });
+      } catch (dlErr) {
+        outStream.destroy();
+        downloadState.active = false;
+        throw dlErr;
+      }
+      downloadState = { active: false, downloaded, total: total || downloaded, percent: 100, speedBps: downloadState.speedBps };
 
       if (process.platform === 'win32') {
         // Launch NSIS installer detached and quit current app so it replaces cleanly & reopens

@@ -52,3 +52,11 @@
 - [x] **6.3 Persistent Pairing Tokens & Peer IP Sync:** Save active session tokens to disk so pairing survives app restarts without repeatedly asking for the PIN, and automatically update a paired peer's IP when discovered on a new address.
 - [x] **6.4 Windows Firewall (Private + Public) & Cross-Machine Folder Browsing:** Allow Global File Manager on both Private and Public Wi-Fi profiles in Windows Firewall and verify smooth cross-machine drive and folder browsing.
 - [x] **6.5 Startup Auto-Update, Version Bump (`v1.0.4`) & GitHub Release:** Ensure the app automatically checks for and prompts/installs updates on startup, bump the version to `1.0.4`, and push/tag `v1.0.4` to GitHub to publish the new installers.
+
+---
+
+## Milestone 7: Two-Way Auto-Pairing, Update Progress Bar & Re-Pair UX (`v1.0.5`)
+- [x] **7.1 Automatic Two-Way Pairing:** When Computer A pairs with Computer B, automatically register Computer A on Computer B with a saved token so both machines are paired in one step.
+- [x] **7.2 Update Download Progress Bar & Direct Browser Download:** Stream live download progress (percentage & MB downloaded) into the update popup and add a "Download in Browser" button.
+- [x] **7.3 Clear "Re-Pair Needed" Prompt:** Detect expired `401` peer sessions in the UI and show a clear notification + quick re-pair action instead of a blank folder list.
+- [x] **7.4 Version Bump (`v1.0.5`) & GitHub Release:** Bump version to `1.0.5`, verify syntax, and push/tag `v1.0.5` to GitHub.

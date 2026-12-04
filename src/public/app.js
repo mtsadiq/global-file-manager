@@ -65,6 +65,11 @@ function notify(msg, isError = false) {
 async function api(url, options = {}) {
   const res = await fetch(url, options);
   if (res.status === 401) {
+    if (String(url).startsWith('/api/peer-proxy/')) {
+      notify('Remote machine session expired — please unpair (✕) and pair again with its PIN.', true);
+      openPeersModal();
+      throw new Error('Remote peer session expired — re-pair needed');
+    }
     document.getElementById('pinLockModal').classList.add('open');
     throw new Error('PIN required');
   }
@@ -160,6 +165,14 @@ function openUpdateModal() {
   document.getElementById('updateModalInfo').textContent =
     `Current: v${latestUpdateInfo.currentVersion} → New: v${latestUpdateInfo.latestVersion}` +
     (latestUpdateInfo.asset ? ` (${latestUpdateInfo.asset.name}, ${formatBytes(latestUpdateInfo.asset.size)})` : '');
+  const browserBtn = document.getElementById('btnDownloadUpdateBrowser');
+  if (browserBtn) {
+    browserBtn.href = latestUpdateInfo.asset?.downloadUrl || latestUpdateInfo.releaseUrl || 'https://github.com/mtsadiq/global-file-manager/releases';
+  }
+  const barWrap = document.getElementById('updateProgressBarWrap');
+  const barFill = document.getElementById('updateProgressBarFill');
+  if (barWrap) barWrap.style.display = 'none';
+  if (barFill) barFill.style.width = '0%';
   document.getElementById('updateProgressNote').textContent = '';
   document.getElementById('btnInstallUpdateNow').disabled = false;
   document.getElementById('updateModal').classList.add('open');
@@ -168,13 +181,33 @@ function openUpdateModal() {
 async function installUpdateNow() {
   const btn = document.getElementById('btnInstallUpdateNow');
   const note = document.getElementById('updateProgressNote');
+  const barWrap = document.getElementById('updateProgressBarWrap');
+  const barFill = document.getElementById('updateProgressBarFill');
   btn.disabled = true;
-  note.textContent = 'Downloading installer from GitHub... Please wait.';
+  if (barWrap) barWrap.style.display = 'block';
+  if (barFill) barFill.style.width = '2%';
+  note.textContent = 'Starting download from GitHub...';
+
+  const pollTimer = setInterval(async () => {
+    try {
+      const p = await fetch('/api/update/progress').then((r) => r.json());
+      if (p.total > 0) {
+        const pct = Math.max(2, p.percent || 0);
+        if (barFill) barFill.style.width = `${pct}%`;
+        const speedStr = p.speedBps > 0 ? ` • ${formatBytes(p.speedBps)}/s` : '';
+        note.textContent = `Downloading: ${p.percent}% (${formatBytes(p.downloaded)} / ${formatBytes(p.total)})${speedStr}`;
+      }
+    } catch {}
+  }, 500);
+
   try {
     const res = await api('/api/update/install', { method: 'POST' });
+    clearInterval(pollTimer);
+    if (barFill) barFill.style.width = '100%';
     note.textContent = res.message || 'Installer launched!';
     notify(res.message || 'Update installer launched!');
   } catch (err) {
+    clearInterval(pollTimer);
     btn.disabled = false;
     note.textContent = err.message;
     notify(err.message, true);

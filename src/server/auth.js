@@ -93,6 +93,13 @@ export function isAuthenticated(req) {
   return Boolean(token && activeSessions.has(token));
 }
 
+export function createSessionToken() {
+  const token = crypto.randomBytes(24).toString('hex');
+  activeSessions.add(token);
+  saveSessions(activeSessions);
+  return token;
+}
+
 export function getAuthSummary() {
   return {
     pinEnabled: settings.pinEnabled,
