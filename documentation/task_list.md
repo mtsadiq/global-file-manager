@@ -34,7 +34,7 @@
 - [x] **4.1 System Tray / Menu Bar & Smart PIN Control Window:** Build the silent background Tray/Menu Bar icon and standalone Electron desktop window (`src/desktop/main.js`) with minimize-to-tray, Copy Wi-Fi Address, PIN display, and Quit.
 - [x] **4.2 Smart First-Run Auto-Downloader Launcher (Chris Titus Style):** Create Windows PowerShell (`scripts/launch.ps1`) and Mac/Linux (`scripts/launch.sh`) launchers that detect if core files are already installed (*"Click OK to open"*) or auto-download required core files on first run.
 - [x] **4.3 GitHub Actions Release Pipeline:** Create `.github/workflows/release.yml` to automatically compile and publish Windows (`.exe`), macOS (`.dmg` for Apple Silicon & Intel), and Linux/Chromebook (`.AppImage`) installers on release tags.
-- [x] **4.4 End-to-End Verification & Windows Firewall Auto-Permission:** Verified live PC ↔ Mac pairing, added automatic NSIS Windows Firewall setup (`build/installer.nsh`) + 1-click `🛡️ Allow Wi-Fi Access` UAC permission button in the app, and published `v1.0.1` releases.
+- [x] **4.4 End-to-End Verification, Windows Firewall Auto-Permission & Built-in Auto-Updater (`v1.0.3`):** Verified live PC ↔ Mac pairing, added First-Run 4-digit PIN picker, crisp `512×512` PNG System Tray & app icon (`src/desktop/icon.png`), automatic NSIS Windows Firewall setup (`scripts/installer.nsh`) + 1-click `🛡️ Allow Wi-Fi Access` UAC button, and cross-platform In-App Auto-Updater (`src/server/updater.js`). Published `v1.0.3` at `https://github.com/mtsadiq/global-file-manager/releases`.
 
 ---
 
@@ -43,3 +43,12 @@
 - [x] **5.2 Dual-Pane Commander UI & Direct Transfer:** Build the FreeCommander XE / Total Commander style side-by-side view (PC ↔ Mac) with per-pane Machine Selector and direct LAN streaming transfer (`/api/transfer/peer`).
 - [x] **5.3 Folder Sync Utility:** Add one-click folder/file sync (`Sync` toolbar & right-click menu) across panes.
 - [x] **5.4 Optional 3rd FTP / SFTP Pane (FileZilla Style):** Implement FTP/FTPS/SFTP backend client (`src/server/ftp.js`) and per-pane FTP/SFTP selector for direct **PC ↔ Mac ↔ FTP/SFTP** file transfers.
+
+---
+
+## Milestone 6: Reliable Cross-Machine Networking, Persistent Pairing & Auto-Update (`v1.0.4`)
+- [x] **6.1 Automatic Wi-Fi & IP Refresh:** Watch for Wi-Fi/network IP changes in the background, automatically updating the live IP in the server, System Tray / Menu Bar, WebSocket clients, and mDNS broadcaster without restarting.
+- [x] **6.2 Fix Mac ↔ Windows Auto-Discovery:** Give each machine a unique mDNS host/service name (eliminating the `globalfm.local` collision) and include the real LAN IP in the mDNS TXT record so Mac and Windows reliably discover each other.
+- [x] **6.3 Persistent Pairing Tokens & Peer IP Sync:** Save active session tokens to disk so pairing survives app restarts without repeatedly asking for the PIN, and automatically update a paired peer's IP when discovered on a new address.
+- [x] **6.4 Windows Firewall (Private + Public) & Cross-Machine Folder Browsing:** Allow Global File Manager on both Private and Public Wi-Fi profiles in Windows Firewall and verify smooth cross-machine drive and folder browsing.
+- [x] **6.5 Startup Auto-Update, Version Bump (`v1.0.4`) & GitHub Release:** Ensure the app automatically checks for and prompts/installs updates on startup, bump the version to `1.0.4`, and push/tag `v1.0.4` to GitHub to publish the new installers.

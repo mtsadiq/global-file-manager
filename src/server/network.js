@@ -13,15 +13,16 @@ export function getLanIp() {
     if (!addrs) continue;
     for (const addr of addrs) {
       if (addr.family === 'IPv4' && !addr.internal) {
-        // Deprioritize virtual adapters (WSL, Hyper-V, VirtualBox, Docker)
+        // Deprioritize virtual adapters (WSL, Hyper-V, VirtualBox, Docker) and link-local (169.254.x.x)
         const lower = name.toLowerCase();
-        const isVirtual = /vethernet|wsl|docker|virtual|vmware|loopback|tailscale/.test(lower);
-        candidates.push({ address: addr.address, isVirtual, name });
+        const isVirtual = /vethernet|wsl|docker|virtual|vmware|loopback|tailscale|utun|awdl|llw/.test(lower);
+        const isLinkLocal = addr.address.startsWith('169.254.');
+        candidates.push({ address: addr.address, isVirtual, isLinkLocal, name });
       }
     }
   }
 
-  candidates.sort((a, b) => Number(a.isVirtual) - Number(b.isVirtual));
+  candidates.sort((a, b) => (Number(a.isLinkLocal) - Number(b.isLinkLocal)) || (Number(a.isVirtual) - Number(b.isVirtual)));
   return candidates[0]?.address || '127.0.0.1';
 }
 
@@ -47,27 +48,41 @@ export function startMdns({ port, hostname }) {
   const discoveredPeers = new Map();
   const instanceName = `Global File Manager (${hostname})`;
 
+  const lanIp = getLanIp();
+  const safeHost = hostname.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'machine';
+
   let service = null;
   try {
     service = bonjour.publish({
       name: instanceName,
       type: 'globalfm',
       port,
-      host: 'globalfm.local',
+      host: `globalfm-${safeHost}.local`,
       txt: {
         hostname,
+        ip: lanIp,
         platform: process.platform,
-        version: '0.1.0'
+        version: '1.0.4'
       }
     });
   } catch (err) {
     console.warn('[mDNS] Could not publish service:', err.message);
   }
 
+  const isValidLanIpv4 = (val) =>
+    typeof val === 'string' &&
+    /^\d+\.\d+\.\d+\.\d+$/.test(val) &&
+    !val.startsWith('127.') &&
+    !val.startsWith('169.254.');
+
   const browser = bonjour.find({ type: 'globalfm' }, (found) => {
     const peerHost = found.txt?.hostname || found.name;
     if (peerHost === hostname) return; // Ignore self
-    const ip = found.addresses?.find((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a)) || found.host;
+    const ip =
+      (isValidLanIpv4(found.txt?.ip) ? found.txt.ip : null) ||
+      found.addresses?.find((a) => isValidLanIpv4(a)) ||
+      (isValidLanIpv4(found.referer?.address) ? found.referer.address : null) ||
+      found.host;
     discoveredPeers.set(peerHost, {
       name: found.name,
       hostname: peerHost,
@@ -76,6 +91,11 @@ export function startMdns({ port, hostname }) {
       platform: found.txt?.platform || 'unknown',
       url: `http://${ip}:${found.port}`
     });
+  });
+
+  browser.on('down', (gone) => {
+    const peerHost = gone.txt?.hostname || gone.name;
+    discoveredPeers.delete(peerHost);
   });
 
   return {

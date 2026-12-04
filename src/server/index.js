@@ -25,7 +25,7 @@ const PUBLIC_DIR = path.resolve(__dirname, '../public');
  * Starts the Global File Manager HTTP, WebSocket, and mDNS server.
  * Can be run standalone via `node src/server/index.js` or embedded inside Electron.
  */
-export function startServer(port = Number(process.env.PORT) || 8080) {
+export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) {
   const hostname = os.hostname();
   const app = express();
   app.use(express.json());
@@ -34,14 +34,15 @@ export function startServer(port = Number(process.env.PORT) || 8080) {
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws/live' });
-  const mdns = startMdns({ port, hostname });
+  let mdns = startMdns({ port, hostname });
+  let lastLanIp = getLanIp();
 
   function getServerInfo() {
     const lanIp = getLanIp();
     return {
       status: 'ok',
       app: 'Global File Manager',
-      version: '0.1.0',
+      version: '1.0.4',
       hostname,
       platform: process.platform,
       lanIp,
@@ -112,7 +113,25 @@ export function startServer(port = Number(process.env.PORT) || 8080) {
     });
   });
 
+  // Watch for Wi-Fi / network IP changes every 3 seconds and auto-refresh mDNS + clients
+  const networkWatcher = setInterval(() => {
+    const newIp = getLanIp();
+    if (newIp !== lastLanIp) {
+      const oldIp = lastLanIp;
+      lastLanIp = newIp;
+      console.log(`[Network] LAN IP changed: ${oldIp} -> ${newIp}. Refreshing mDNS...`);
+      try { mdns.stop(); } catch {}
+      mdns = startMdns({ port, hostname });
+      const info = getServerInfo();
+      broadcastWs({ type: 'network', data: info });
+      if (typeof opts.onNetworkChange === 'function') {
+        try { opts.onNetworkChange(info); } catch {}
+      }
+    }
+  }, 3000);
+
   function stop() {
+    clearInterval(networkWatcher);
     clipWatcher.stop();
     monitorWatcher.stop();
     mdns.stop();

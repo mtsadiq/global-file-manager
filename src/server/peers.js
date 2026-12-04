@@ -35,11 +35,29 @@ function getPeerById(id) {
 }
 
 export function registerPeerRoutes(app, { getMdnsPeers }) {
-  // 1. List paired + mDNS auto-discovered peers
+  // 1. List paired + mDNS auto-discovered peers (auto-updating IP if a paired peer moved)
   app.get('/api/peers', (_req, res) => {
+    const mdnsList = getMdnsPeers();
+    let peersUpdated = false;
+
+    for (const d of mdnsList) {
+      const existing = pairedPeers.find(
+        (p) => p.hostname && d.hostname && p.hostname.toLowerCase() === d.hostname.toLowerCase()
+      );
+      if (existing && d.ip && (existing.ip !== d.ip || existing.port !== d.port)) {
+        existing.ip = d.ip;
+        existing.port = d.port;
+        existing.url = `http://${d.ip}:${d.port}`;
+        peersUpdated = true;
+      }
+    }
+    if (peersUpdated) savePairedPeers(pairedPeers);
+
     const map = new Map();
+    const pairedHostnames = new Set();
 
     for (const p of pairedPeers) {
+      if (p.hostname) pairedHostnames.add(p.hostname.toLowerCase());
       map.set(p.id, {
         id: p.id,
         hostname: p.hostname,
@@ -51,7 +69,8 @@ export function registerPeerRoutes(app, { getMdnsPeers }) {
       });
     }
 
-    for (const d of getMdnsPeers()) {
+    for (const d of mdnsList) {
+      if (d.hostname && pairedHostnames.has(d.hostname.toLowerCase())) continue;
       const id = peerIdFor(d.ip, d.port);
       if (!map.has(id)) {
         map.set(id, {
@@ -106,7 +125,9 @@ export function registerPeerRoutes(app, { getMdnsPeers }) {
         token: authData.token
       };
 
-      pairedPeers = pairedPeers.filter((p) => p.id !== id);
+      pairedPeers = pairedPeers.filter(
+        (p) => p.id !== id && (!record.hostname || p.hostname?.toLowerCase() !== record.hostname.toLowerCase())
+      );
       pairedPeers.push(record);
       savePairedPeers(pairedPeers);
 

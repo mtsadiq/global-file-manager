@@ -91,9 +91,11 @@ All `/api/*` endpoints (except `/api/auth/*` and `/api/health`) require a valid 
 
 ---
 
-## 7. GitHub Actions CI/CD Release Pipeline
-A GitHub Actions workflow (`.github/workflows/release.yml`) triggered on version tags (e.g., `v1.0.0`) or manual dispatch will automatically build and attach native installers to a GitHub Release:
-- **Windows (`windows-latest`):** Compiles the Tauri 2.0 app and packages a ready-to-run **`.exe`** (NSIS installer) and `.msi`.
-- **macOS (`macos-latest`):** Compiles universal or architecture-specific (`aarch64-apple-darwin` for Apple Silicon + `x86_64-apple-darwin` for Intel) **`.dmg`** disk images.
-- **Linux / Chromebook (`ubuntu-latest`):** Packages **`.AppImage`** and **`.deb`** builds for Linux desktops and Chromebooks (Linux mode).
-- Zero manual compiling required on the user's machine.
+## 7. GitHub Actions CI/CD Release Pipeline & Auto-Updater (`v1.0.3`)
+- **Repository:** `https://github.com/mtsadiq/global-file-manager` (local workspace: `d:\00_Projects\GlobalFM`).
+- A GitHub Actions workflow (`.github/workflows/release.yml`) triggered on version tags (e.g., `v1.0.3`) or manual dispatch automatically builds and attaches native installers to a GitHub Release:
+  - **Windows (`windows-latest`):** Compiles the Electron app (`src/desktop/main.js`, `512×512` PNG icon `src/desktop/icon.png`) and packages an NSIS **`.exe`** installer that automatically registers the Private Wi-Fi Firewall rule via `scripts/installer.nsh`. Also includes a 1-click **🛡️ Allow Wi-Fi Access** UAC button inside the app.
+  - **macOS (`macos-latest`):** Compiles **`.dmg`** disk images for both Apple Silicon (`arm64`) and Intel (`x64`).
+  - **Linux / Chromebook (`ubuntu-latest`):** Packages **`.AppImage`** and **`.deb`** builds.
+- **First-Run PIN Setup:** On first launch on any host PC/Mac, a welcome modal prompts the user to pick their own 4-digit PIN (or disable PIN protection).
+- **Built-in Auto-Updater (`src/server/updater.js`):** Checks GitHub Releases (`/api/update/check`) on startup and manually via **🔄 Check Updates**, detects the matching OS/architecture installer, and downloads/launches it in one click (`/api/update/install`).

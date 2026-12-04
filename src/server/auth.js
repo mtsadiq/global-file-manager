@@ -5,9 +5,27 @@ import path from 'node:path';
 
 const DATA_DIR = process.env.GFM_DATA_DIR || path.join(os.homedir(), '.global-file-manager');
 const SETTINGS_PATH = path.join(DATA_DIR, 'settings.json');
+const SESSIONS_PATH = path.join(DATA_DIR, 'sessions.json');
 const COOKIE_NAME = 'gfm_session';
 
-const activeSessions = new Set();
+function loadSessions() {
+  try {
+    if (fs.existsSync(SESSIONS_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(SESSIONS_PATH, 'utf8'));
+      if (Array.isArray(parsed)) return new Set(parsed.filter((t) => typeof t === 'string' && t.length > 0));
+    }
+  } catch {}
+  return new Set();
+}
+
+function saveSessions(set) {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(SESSIONS_PATH, JSON.stringify(Array.from(set), null, 2), 'utf8');
+  } catch {}
+}
+
+const activeSessions = loadSessions();
 
 function randomPin() {
   return String(crypto.randomInt(1000, 10000));
@@ -114,6 +132,7 @@ export function registerAuthRoutes(app) {
     if (!settings.pinEnabled || submitted === settings.pin) {
       const token = crypto.randomBytes(24).toString('hex');
       activeSessions.add(token);
+      saveSessions(activeSessions);
       res.setHeader(
         'Set-Cookie',
         `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800`
@@ -125,7 +144,10 @@ export function registerAuthRoutes(app) {
 
   app.post('/api/auth/logout', (req, res) => {
     const token = getSessionToken(req);
-    if (token) activeSessions.delete(token);
+    if (token) {
+      activeSessions.delete(token);
+      saveSessions(activeSessions);
+    }
     res.setHeader('Set-Cookie', `${COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
     res.json({ status: 'ok' });
   });
@@ -150,6 +172,7 @@ export function registerAuthRoutes(app) {
     }
     if (kickAll === true) {
       activeSessions.clear();
+      saveSessions(activeSessions);
     }
     settings.pinConfigured = true;
 

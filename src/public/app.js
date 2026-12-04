@@ -100,6 +100,7 @@ async function init() {
   }
 
   await loadDrivesAndInitPanes();
+  connectLiveSocket();
 
   // First-run welcome: prompt host user to pick/confirm their 4-digit PIN
   if (authStatus.isLocal && authStatus.pinConfigured === false) {
@@ -126,6 +127,12 @@ async function checkUpdatesSilent() {
       if (btn) {
         btn.textContent = `⬆️ Update v${info.latestVersion}`;
         btn.style.display = 'inline-flex';
+      }
+      // Automatically download & launch the update on startup when an installer asset is ready
+      const firstRunOpen = document.getElementById('firstRunPinModal')?.classList.contains('open');
+      if (info.asset && !firstRunOpen) {
+        openUpdateModal();
+        installUpdateNow();
       }
     }
   } catch {}
@@ -1059,6 +1066,7 @@ async function submitPinUnlock() {
     document.getElementById('pinLockModal').classList.remove('open');
     notify('Unlocked!');
     await loadDrivesAndInitPanes();
+  connectLiveSocket();
   } catch (err) {
     notify(err.message, true);
     [0, 1, 2, 3].forEach(i => document.getElementById('pin' + i).value = '');
@@ -1484,6 +1492,13 @@ function connectLiveSocket() {
         renderClipboardHistory(msg.history || []);
       } else if (msg.type === 'system') {
         updateMonitorUI(msg.data);
+      } else if (msg.type === 'network' && msg.data) {
+        state.server = msg.data;
+        notify(`Wi-Fi IP updated: ${msg.data.url}`);
+        const qrModal = document.getElementById('qrModal');
+        if (qrModal && qrModal.classList.contains('open')) {
+          openQrModal();
+        }
       }
     } catch {}
   };

@@ -91,7 +91,11 @@ function createTray() {
   tray = new Tray(icon);
   tray.setToolTip('Global File Manager — Running on Wi-Fi');
   tray.setContextMenu(buildTrayMenu());
+  tray.on('right-click', () => {
+    tray.setContextMenu(buildTrayMenu());
+  });
   tray.on('click', () => {
+    tray.setContextMenu(buildTrayMenu());
     if (!mainWindow) return;
     if (mainWindow.isVisible()) mainWindow.focus();
     else mainWindow.show();
@@ -110,7 +114,11 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    serverInstance = await startServer(8080);
+    serverInstance = await startServer(8080, {
+      onNetworkChange: () => {
+        if (tray) tray.setContextMenu(buildTrayMenu());
+      }
+    });
     createMainWindow('http://localhost:8080');
     createTray();
 
