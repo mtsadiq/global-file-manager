@@ -75,3 +75,11 @@
 - [x] **9.1 Recursive Folder Download (`Mac → Windows`):** Support downloading entire folders recursively from a paired remote peer in `/api/transfer/peer`.
 - [x] **9.2 macOS Local Network Permission:** Add `NSLocalNetworkUsageDescription` to `package.json` so macOS prompts and allows Global File Manager to connect to other Macs/PCs on Wi-Fi.
 - [x] **9.3 Version Bump (`v1.0.7`) & GitHub Release:** Bump version to `1.0.7`, verify syntax, and push/tag `v1.0.7` to GitHub.
+
+---
+
+## Milestone 10: Pinned Footer Version, Check Updates Button, Mac Local Network & Auto-Install (`v1.0.8`)
+- [x] **10.1 Pinned Bottom Status Bar:** Ensure `#appFooter` with `v1.0.8` and LAN URL is always visible at the bottom of the Workspace and Tools screens.
+- [x] **10.2 Topbar Check Updates & Mac Local Network Button:** Add a `🔄 Check Updates` button in the top bar and a `🛡️ Allow Local Network` button for macOS in the Pairing modal.
+- [x] **10.3 macOS Auto-Install & Relaunch:** Automatically mount the downloaded `.dmg`, copy `Global File Manager.app` to `/Applications`, relaunch, and quit the old instance.
+- [x] **10.4 Version Bump (`v1.0.8`) & GitHub Release:** Bump version to `1.0.8`, verify syntax, and push/tag `v1.0.8` to GitHub.

@@ -89,8 +89,10 @@ async function init() {
     document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
     const verEl = document.getElementById('footerAppVersion');
     const urlEl = document.getElementById('footerLanUrl');
-    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.0.6'}`;
+    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.0.8'}`;
     if (urlEl) urlEl.textContent = state.server.url ? `Wi-Fi: ${state.server.url}` : '';
+    const macNetBtn = document.getElementById('btnMacLocalNet');
+    if (macNetBtn && state.server.platform === 'darwin') macNetBtn.style.display = 'inline-flex';
   } catch {}
 
   const authStatus = await fetch('/api/auth/status').then(r => r.json());
@@ -126,6 +128,15 @@ async function init() {
 }
 
 let latestUpdateInfo = null;
+
+async function openMacLocalNetworkSettings() {
+  try {
+    const res = await api('/api/system/local-network', { method: 'POST' });
+    notify(res.message || 'Opened Local Network settings');
+  } catch (err) {
+    notify(err.message, true);
+  }
+}
 
 async function checkUpdatesSilent() {
   try {

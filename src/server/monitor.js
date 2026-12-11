@@ -91,6 +91,20 @@ export function registerMonitorRoutes(app, { broadcast, getClientCount }) {
     );
   });
 
+  // Open macOS Privacy & Security -> Local Network settings
+  app.post('/api/system/local-network', (req, res) => {
+    if (!isLocalRequest(req)) {
+      return res.status(403).json({ error: 'Only allowed from the host computer' });
+    }
+    if (process.platform !== 'darwin') {
+      return res.json({ status: 'ok', message: 'Not needed on this operating system' });
+    }
+    execFile('open', ['x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'], (err) => {
+      if (err) return res.status(500).json({ error: 'Could not open System Settings' });
+      res.json({ status: 'ok', message: 'Opened Local Network settings — enable Global File Manager!' });
+    });
+  });
+
   return {
     stop: () => clearInterval(timer)
   };

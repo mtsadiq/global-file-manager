@@ -42,7 +42,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
     return {
       status: 'ok',
       app: 'Global File Manager',
-      version: '1.0.7',
+      version: '1.0.8',
       hostname,
       platform: process.platform,
       lanIp,

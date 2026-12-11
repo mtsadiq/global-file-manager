@@ -24,6 +24,7 @@
 
   <div class="topbar-right">
     <button class="btn btn-xs btn-accent" id="btnUpdateAvailable" style="display:none;" title="New version available — click to download & install" onclick="openUpdateModal()">⬆️ Update</button>
+    <button class="btn btn-xs" id="btnCheckUpdatesTop" title="Check GitHub for new updates" onclick="checkUpdatesManual()">🔄 Updates</button>
     <button class="btn btn-xs" id="btnPinSettings" style="display:none;" title="View 4-digit PIN, QR Code & Wi-Fi security settings" onclick="openPinSettingsModal()">🔐 PIN & QR</button>
     <button class="btn btn-xs" id="btnLogout" style="display:none;" title="Lock workspace and require PIN" onclick="logoutSession()">🔒 Lock</button>
   </div>
@@ -334,6 +335,7 @@
     </div>
 
     <div class="modal-actions">
+      <button class="btn" id="btnMacLocalNet" style="display:none;" onclick="openMacLocalNetworkSettings()" title="Open macOS Privacy & Security → Local Network">🛡️ Allow Local Network</button>
       <button class="btn" onclick="refreshPeers()">🔄 Scan Wi-Fi</button>
       <button class="btn btn-primary" onclick="closeModal('machinesModal')">Done</button>
     </div>
@@ -395,7 +397,7 @@
   </div>
 </div>
 
-<footer id="appFooter" style="display:flex; align-items:center; justify-content:space-between; padding:6px 14px; font-size:0.74rem; color:var(--text-dim); background:var(--surface); border-top:1px solid var(--border); flex-shrink:0;">
+<footer id="appFooter" style="position:sticky; bottom:0; z-index:40; display:flex; align-items:center; justify-content:space-between; padding:6px 14px; font-size:0.74rem; color:var(--text-dim); background:var(--surface); border-top:1px solid var(--border); flex-shrink:0;">
   <span id="footerAppVersion">Global File Manager</span>
   <span id="footerLanUrl"></span>
 </footer>

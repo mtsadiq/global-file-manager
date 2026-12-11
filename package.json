@@ -1,6 +1,6 @@
 {
   "name": "global-file-manager",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "author": "Muhammad Tanveer Sadiq <mtsadiq@users.noreply.github.com>",
   "homepage": "https://github.com/mtsadiq/global-file-manager",
   "description": "Open-source cross-platform multi-pane local network & FTP/SFTP file manager for Windows, macOS, Linux, and mobile browsers.",

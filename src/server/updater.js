@@ -145,8 +145,23 @@ export function registerUpdateRoutes(app) {
         res.json({ status: 'ok', message: 'Installer launched! Updating Global File Manager...', file: outPath });
         setTimeout(() => process.exit(0), 1200);
       } else if (process.platform === 'darwin') {
-        execFile('open', [outPath]);
-        res.json({ status: 'ok', message: 'Opened macOS .dmg installer! Drag to Applications to update.', file: outPath });
+        const mountPoint = path.join(os.tmpdir(), `gfm_update_${Date.now()}`);
+        const script = [
+          `hdiutil attach "${outPath}" -mountpoint "${mountPoint}" -nobrowse -quiet`,
+          `if [ -d "${mountPoint}/Global File Manager.app" ]; then`,
+          `  rm -rf "/Applications/Global File Manager.app"`,
+          `  ditto "${mountPoint}/Global File Manager.app" "/Applications/Global File Manager.app"`,
+          `  hdiutil detach "${mountPoint}" -quiet || true`,
+          `  sleep 1`,
+          `  open -n "/Applications/Global File Manager.app"`,
+          `else`,
+          `  hdiutil detach "${mountPoint}" -quiet || true`,
+          `  open "${outPath}"`,
+          `fi`
+        ].join(' && ');
+        spawn('sh', ['-c', script], { detached: true, stdio: 'ignore' }).unref();
+        res.json({ status: 'ok', message: 'Installing update to Applications & restarting...', file: outPath });
+        setTimeout(() => process.exit(0), 1200);
       } else {
         try { fs.chmodSync(outPath, 0o755); } catch {}
         spawn(outPath, [], { detached: true, stdio: 'ignore' }).unref();
