@@ -68,3 +68,10 @@
 - [x] **8.2 Cross-Machine Folder & File Copy:** Support copying both files and folders recursively in `/api/transfer/peer` between Windows and Mac.
 - [x] **8.3 Bottom Status Bar Version:** Display the current app version (e.g. `v1.0.6`) and LAN address in a clean bottom bar.
 - [x] **8.4 Version Bump (`v1.0.6`) & GitHub Release:** Bump version to `1.0.6`, verify syntax, and push/tag `v1.0.6` to GitHub.
+
+---
+
+## Milestone 9: Remote Folder Download & macOS Local Network Permission (`v1.0.7`)
+- [x] **9.1 Recursive Folder Download (`Mac → Windows`):** Support downloading entire folders recursively from a paired remote peer in `/api/transfer/peer`.
+- [x] **9.2 macOS Local Network Permission:** Add `NSLocalNetworkUsageDescription` to `package.json` so macOS prompts and allows Global File Manager to connect to other Macs/PCs on Wi-Fi.
+- [x] **9.3 Version Bump (`v1.0.7`) & GitHub Release:** Bump version to `1.0.7`, verify syntax, and push/tag `v1.0.7` to GitHub.

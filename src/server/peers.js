@@ -287,20 +287,40 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
           await uploadItemToPeer(src, destinationDir);
         }
       } else if (fromPeerId !== 'local' && toPeerId === 'local') {
-        // Remote Peer -> Local PC
+        // Remote Peer -> Local PC (supports both files and folders recursively)
         const peer = getPeerById(fromPeerId);
         if (!peer) return res.status(404).json({ error: 'Source peer not paired' });
         const destDir = resolveSafePath(destinationDir);
 
-        for (const remoteSrc of sources) {
-          const dlRes = await fetch(`${peer.url}/api/download?path=${encodeURIComponent(remoteSrc)}`, {
+        async function downloadItemFromPeer(remotePath, localParentDir) {
+          const fileName = remotePath.split(/[\\/]/).filter(Boolean).pop() || 'transferred_item';
+          const dlRes = await fetch(`${peer.url}/api/download?path=${encodeURIComponent(remotePath)}`, {
             headers: { 'x-gfm-token': peer.token }
           });
-          if (!dlRes.ok || !dlRes.body) throw new Error(`Remote download failed (${dlRes.status})`);
-          const fileName = remoteSrc.split(/[\\/]/).filter(Boolean).pop() || 'transferred_file';
-          const outPath = path.join(destDir, fileName);
-          await pipeline(Readable.fromWeb(dlRes.body), fs.createWriteStream(outPath));
+
+          if (dlRes.ok && dlRes.body) {
+            const outPath = path.join(localParentDir, fileName);
+            await pipeline(Readable.fromWeb(dlRes.body), fs.createWriteStream(outPath));
+            transferred.push(fileName);
+            return;
+          }
+
+          // If not a single file, check if it's a directory via /api/files
+          const listRes = await fetch(`${peer.url}/api/files?path=${encodeURIComponent(remotePath)}`, {
+            headers: { 'x-gfm-token': peer.token }
+          });
+          if (!listRes.ok) throw new Error(`Remote download failed (${dlRes.status})`);
+          const listData = await listRes.json();
+          const localSubDir = path.join(localParentDir, fileName);
+          await fsp.mkdir(localSubDir, { recursive: true });
+          for (const item of (listData.items || [])) {
+            await downloadItemFromPeer(item.path, localSubDir);
+          }
           transferred.push(fileName);
+        }
+
+        for (const remoteSrc of sources) {
+          await downloadItemFromPeer(remoteSrc, destDir);
         }
       } else {
         return res.status(400).json({ error: 'Use /api/copy for local-to-local transfers' });

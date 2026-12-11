@@ -1,6 +1,6 @@
 {
   "name": "global-file-manager",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "author": "Muhammad Tanveer Sadiq <mtsadiq@users.noreply.github.com>",
   "homepage": "https://github.com/mtsadiq/global-file-manager",
   "description": "Open-source cross-platform multi-pane local network & FTP/SFTP file manager for Windows, macOS, Linux, and mobile browsers.",
@@ -42,6 +42,9 @@
     },
     "mac": {
       "category": "public.app-category.utilities",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Global File Manager needs local network access to discover and transfer files with your other computers over Wi-Fi."
+      },
       "target": [
         {
           "target": "dmg",
