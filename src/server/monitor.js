@@ -80,7 +80,7 @@ export function registerMonitorRoutes(app, { broadcast, getClientCount }) {
     if (process.platform !== 'win32') {
       return res.json({ status: 'ok', message: 'Not needed on this operating system' });
     }
-    const cmd = 'Remove-NetFirewallRule -DisplayName "Global File Manager (Port 8080)" -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName "Global File Manager (Port 8080)" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private,Public -ErrorAction SilentlyContinue; Remove-NetFirewallRule -DisplayName "Global File Manager (mDNS)" -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName "Global File Manager (mDNS)" -Direction Inbound -Protocol UDP -LocalPort 5353 -Action Allow -Profile Private,Public -ErrorAction SilentlyContinue';
+    const cmd = 'Remove-NetFirewallRule -DisplayName "Global File Manager (Port 8080)" -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName "Global File Manager (Port 8080)" -Direction Inbound -Protocol TCP -LocalPort 8080,18880 -Action Allow -Profile Private,Public -ErrorAction SilentlyContinue; Remove-NetFirewallRule -DisplayName "Global File Manager (mDNS)" -ErrorAction SilentlyContinue; New-NetFirewallRule -DisplayName "Global File Manager (mDNS)" -Direction Inbound -Protocol UDP -LocalPort 5353 -Action Allow -Profile Private,Public -ErrorAction SilentlyContinue';
     execFile(
       'powershell.exe',
       ['-NoProfile', '-Command', `Start-Process powershell.exe -Verb RunAs -ArgumentList '-NoProfile','-Command','${cmd}'`],

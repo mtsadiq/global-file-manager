@@ -44,10 +44,12 @@ export async function generateQrDataUrl(url) {
  * Advertises this machine via mDNS AND performs fast unicast /24 subnet discovery
  * so Windows, macOS, and Linux peers find each other even on routers that block multicast mDNS.
  */
-export function startMdns({ port, hostname, version = '1.1.0' }) {
+export function startMdns({ port, hostname, version = '1.1.1' }) {
   const lanIp = getLanIp();
-  const bonjourOpts = (lanIp && lanIp !== '127.0.0.1') ? { interface: lanIp } : undefined;
-  const bonjour = new Bonjour(bonjourOpts);
+  // Bind 0.0.0.0:5353 with reuseAddr (never pass a specific IP interface, which causes EADDRINUSE on macOS alongside mDNSResponder)
+  const bonjour = new Bonjour({ reuseAddr: true }, (err) => {
+    console.warn('[mDNS] UDP socket notice:', err?.message || err);
+  });
   const discoveredPeers = new Map();
   const instanceName = `Global File Manager (${hostname})`;
   const safeHost = hostname.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'machine';
@@ -128,32 +130,37 @@ export function startMdns({ port, hostname, version = '1.1.0' }) {
           if (i !== selfHostOctet) targets.push(`${prefix}${i}`);
         }
 
+        const candidatePorts = port === 8080 ? [8080, 18880] : [port, 8080, 18880];
+        const uniquePorts = Array.from(new Set(candidatePorts));
         const BATCH_SIZE = 32;
         for (let idx = 0; idx < targets.length; idx += BATCH_SIZE) {
           if (stopped) break;
           const batch = targets.slice(idx, idx + BATCH_SIZE);
           await Promise.all(
-            batch.map(async (ip) => {
-              try {
-                const res = await fetch(`http://${ip}:${port}/api/health`, {
-                  signal: AbortSignal.timeout(750)
-                });
-                if (!res.ok) return;
-                const data = await res.json();
-                if (data?.app === 'Global File Manager' && data.hostname && data.hostname !== hostname) {
-                  discoveredPeers.set(data.hostname, {
-                    name: `Global File Manager (${data.hostname})`,
-                    hostname: data.hostname,
-                    ip,
-                    port: Number(data.port) || port,
-                    platform: data.platform || 'unknown',
-                    url: `http://${ip}:${Number(data.port) || port}`
+            batch.flatMap((ip) =>
+              uniquePorts.map(async (pPort) => {
+                try {
+                  const res = await fetch(`http://${ip}:${pPort}/api/health`, {
+                    signal: AbortSignal.timeout(750)
                   });
+                  if (!res.ok) return;
+                  const data = await res.json();
+                  if (data?.app === 'Global File Manager' && data.hostname && data.hostname !== hostname) {
+                    const actualPort = Number(data.port) || pPort;
+                    discoveredPeers.set(data.hostname, {
+                      name: `Global File Manager (${data.hostname})`,
+                      hostname: data.hostname,
+                      ip,
+                      port: actualPort,
+                      platform: data.platform || 'unknown',
+                      url: `http://${ip}:${actualPort}`
+                    });
+                  }
+                } catch {
+                  // Host offline or not running Global File Manager
                 }
-              } catch {
-                // Host offline or not running Global File Manager
-              }
-            })
+              })
+            )
           );
         }
       } catch {}

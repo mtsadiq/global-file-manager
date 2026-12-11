@@ -119,3 +119,10 @@
 - [x] **15.3 Two-Way Folder Copy (`parentPath`), Zero-RAM Upload & Live Byte Progress:** Fixed `POST /api/folder` (`parentPath` + `recursive: true`), added `fs.openAsBlob` zero-RAM file uploads, chunk-level download progress, cross-machine `Move`, `Peer A → Peer B` relay, and `Readable.toWeb(req)` proxy streaming.
 - [x] **15.4 Remote Pane Actions, Tools Machine Switcher & Live Pane Sync:** Fixed `peers-updated` (`refreshPeers`), `401` (`openMachinesModal`), automatic Pane 2 peer activation, and routed all remote pane actions (`+ Folder`, `Rename`, `Delete`, `Upload`, `Download`, `ZIP`, `Preview`) and Tools (8 Cards) through `apiPrefix`.
 - [x] **15.5 End-to-End Two-Server Verification & GitHub Release (`v1.1.0`):** Verified syntax, Mach-O `LC_UUID` binary patcher, two-way pairing, recursive dot-folder transfers in both directions, and remote proxy operations; tagged and pushed `v1.1.0`.
+
+---
+
+## Milestone 16: macOS UDP 5353 `reuseAddr` Fix & Port 8080 Dev-Server Collision Guard (`v1.1.1`)
+- [x] **16.1 Fix macOS `bind EADDRINUSE :5353`:** Bind Bonjour mDNS on `0.0.0.0:5353` with `reuseAddr: true` + socket error callback instead of a specific IP interface so it shares port 5353 cleanly with macOS `mDNSResponder`.
+- [x] **16.2 Port `8080` Foreign Server Guard & `127.0.0.1` Desktop Window:** Open `http://127.0.0.1:<port>` in Electron (preventing IPv6 `localhost` Python server hijacking) and automatically step to dedicated fallback port `18880` (with Firewall + Wi-Fi scanner support) if another dev server is already occupying port `8080`.
+- [x] **16.3 Version Bump (`v1.1.1`) & GitHub Release:** Verified syntax and pushed/tagged `v1.1.1` to GitHub.

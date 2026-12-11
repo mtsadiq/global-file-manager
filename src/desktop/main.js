@@ -71,7 +71,7 @@ function buildTrayMenu() {
     {
       label: 'Open in Web Browser',
       click: () => {
-        if (info?.port) shell.openExternal(`http://localhost:${info.port}`);
+        if (info?.port) shell.openExternal(`http://127.0.0.1:${info.port}`);
       }
     },
     { type: 'separator' },
@@ -119,7 +119,8 @@ if (!gotLock) {
         if (tray) tray.setContextMenu(buildTrayMenu());
       }
     });
-    createMainWindow('http://localhost:8080');
+    const activePort = serverInstance?.info?.port || 8080;
+    createMainWindow(`http://127.0.0.1:${activePort}`);
     createTray();
 
     app.on('activate', () => {

@@ -89,7 +89,7 @@ async function init() {
     document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
     const verEl = document.getElementById('footerAppVersion');
     const urlEl = document.getElementById('footerLanUrl');
-    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.0'}`;
+    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.1'}`;
     if (urlEl) urlEl.textContent = state.server.url ? `Wi-Fi: ${state.server.url}` : '';
     const macNetBtn = document.getElementById('btnMacLocalNet');
     if (macNetBtn && state.server.platform === 'darwin') macNetBtn.style.display = 'inline-flex';

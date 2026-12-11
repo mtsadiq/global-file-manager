@@ -21,11 +21,34 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
 
+async function isPortOccupiedByForeignProcess(port) {
+  for (const host of ['127.0.0.1', 'localhost']) {
+    try {
+      const res = await fetch(`http://${host}:${port}/api/health`, {
+        signal: AbortSignal.timeout(450)
+      });
+      // Any HTTP response (even 404 from Python http.server!) means another server owns this port
+      const data = await res.json().catch(() => null);
+      if (data?.app !== 'Global File Manager') return true;
+      return true;
+    } catch {
+      // Connection refused = port is free on this loopback family
+    }
+  }
+  return false;
+}
+
 /**
  * Starts the Global File Manager HTTP, WebSocket, and mDNS server.
  * Can be run standalone via `node src/server/index.js` or embedded inside Electron.
  */
-export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) {
+export async function startServer(requestedPort = Number(process.env.PORT) || 8080, opts = {}) {
+  let port = requestedPort;
+  if (!process.env.PORT && await isPortOccupiedByForeignProcess(port)) {
+    console.warn(`[Server] Port ${port} is already in use by another application; switching to dedicated port 18880.`);
+    port = 18880;
+  }
+
   const hostname = os.hostname();
   const app = express();
   app.use(express.json());
@@ -34,7 +57,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws/live' });
-  let mdns = startMdns({ port, hostname, version: '1.1.0' });
+  let mdns = startMdns({ port, hostname, version: '1.1.1' });
   let lastLanIp = getLanIp();
 
   function getServerInfo() {
@@ -42,7 +65,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
     return {
       status: 'ok',
       app: 'Global File Manager',
-      version: '1.1.0',
+      version: '1.1.1',
       hostname,
       platform: process.platform,
       lanIp,
@@ -125,7 +148,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
       lastLanIp = newIp;
       console.log(`[Network] LAN IP changed: ${oldIp} -> ${newIp}. Refreshing mDNS...`);
       try { mdns.stop(); } catch {}
-      mdns = startMdns({ port, hostname, version: '1.1.0' });
+      mdns = startMdns({ port, hostname, version: '1.1.1' });
       const info = getServerInfo();
       broadcastWs({ type: 'network', data: info });
       if (typeof opts.onNetworkChange === 'function') {
@@ -144,19 +167,32 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
   }
 
   return new Promise((resolve, reject) => {
-    server.on('error', reject);
-    server.listen(port, '0.0.0.0', () => {
-      const info = getServerInfo();
-      const auth = getAuthSummary();
-      console.log('\n================================================');
-      console.log(`  Global File Manager v${info.version} is LIVE!`);
-      console.log(`  Local:   http://localhost:${port}`);
-      console.log(`  LAN:     ${info.url}`);
-      console.log(`  mDNS:    ${info.mdnsUrl}`);
-      console.log(`  PIN:     ${auth.pinEnabled ? auth.pin + ' (ON)' : 'DISABLED'}`);
-      console.log('================================================\n');
-      resolve({ info, getServerInfo, getAuthSummary, stop });
-    });
+    const tryListen = (candidatePort) => {
+      port = candidatePort;
+      server.once('error', (err) => {
+        if (err.code === 'EADDRINUSE' && candidatePort === 8080 && !process.env.PORT) {
+          console.warn('[Server] Port 8080 EADDRINUSE; falling back to 18880.');
+          try { mdns.stop(); } catch {}
+          mdns = startMdns({ port: 18880, hostname, version: '1.1.1' });
+          tryListen(18880);
+        } else {
+          reject(err);
+        }
+      });
+      server.listen({ port: candidatePort, host: '0.0.0.0', exclusive: true }, () => {
+        const info = getServerInfo();
+        const auth = getAuthSummary();
+        console.log('\n================================================');
+        console.log(`  Global File Manager v${info.version} is LIVE!`);
+        console.log(`  Local:   http://127.0.0.1:${port}`);
+        console.log(`  LAN:     ${info.url}`);
+        console.log(`  mDNS:    ${info.mdnsUrl}`);
+        console.log(`  PIN:     ${auth.pinEnabled ? auth.pin + ' (ON)' : 'DISABLED'}`);
+        console.log('================================================\n');
+        resolve({ info, getServerInfo, getAuthSummary, stop });
+      });
+    };
+    tryListen(port);
   });
 }
 
