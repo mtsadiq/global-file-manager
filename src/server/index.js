@@ -42,7 +42,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
     return {
       status: 'ok',
       app: 'Global File Manager',
-      version: '1.0.5',
+      version: '1.0.6',
       hostname,
       platform: process.platform,
       lanIp,
@@ -86,7 +86,8 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
   registerPeerRoutes(app, {
     getMdnsPeers: () => mdns.getPeers(),
     port,
-    hostname
+    hostname,
+    broadcastWs
   });
   registerFtpRoutes(app);
   registerUpdateRoutes(app);

@@ -87,6 +87,10 @@ async function init() {
   try {
     state.server = await api('/api/health');
     document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
+    const verEl = document.getElementById('footerAppVersion');
+    const urlEl = document.getElementById('footerLanUrl');
+    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.0.6'}`;
+    if (urlEl) urlEl.textContent = state.server.url ? `Wi-Fi: ${state.server.url}` : '';
   } catch {}
 
   const authStatus = await fetch('/api/auth/status').then(r => r.json());
@@ -1527,11 +1531,15 @@ function connectLiveSocket() {
         updateMonitorUI(msg.data);
       } else if (msg.type === 'network' && msg.data) {
         state.server = msg.data;
+        const urlEl = document.getElementById('footerLanUrl');
+        if (urlEl) urlEl.textContent = msg.data.url ? `Wi-Fi: ${msg.data.url}` : '';
         notify(`Wi-Fi IP updated: ${msg.data.url}`);
         const qrModal = document.getElementById('qrModal');
         if (qrModal && qrModal.classList.contains('open')) {
           openQrModal();
         }
+      } else if (msg.type === 'peers-updated') {
+        if (typeof loadPeers === 'function') loadPeers();
       }
     } catch {}
   };

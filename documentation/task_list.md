@@ -60,3 +60,11 @@
 - [x] **7.2 Update Download Progress Bar & Direct Browser Download:** Stream live download progress (percentage & MB downloaded) into the update popup and add a "Download in Browser" button.
 - [x] **7.3 Clear "Re-Pair Needed" Prompt:** Detect expired `401` peer sessions in the UI and show a clear notification + quick re-pair action instead of a blank folder list.
 - [x] **7.4 Version Bump (`v1.0.5`) & GitHub Release:** Bump version to `1.0.5`, verify syntax, and push/tag `v1.0.5` to GitHub.
+
+---
+
+## Milestone 8: Two-Way Pairing Reliability, Cross-Machine Folder Copy & Footer Version (`v1.0.6`)
+- [x] **8.1 Two-Way Pairing & Live UI Refresh:** Ensure reverse-pairing broadcasts a WebSocket update so the other machine's UI shows the new paired peer immediately.
+- [x] **8.2 Cross-Machine Folder & File Copy:** Support copying both files and folders recursively in `/api/transfer/peer` between Windows and Mac.
+- [x] **8.3 Bottom Status Bar Version:** Display the current app version (e.g. `v1.0.6`) and LAN address in a clean bottom bar.
+- [x] **8.4 Version Bump (`v1.0.6`) & GitHub Release:** Bump version to `1.0.6`, verify syntax, and push/tag `v1.0.6` to GitHub.

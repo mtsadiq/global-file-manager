@@ -36,7 +36,7 @@ function getPeerById(id) {
   return pairedPeers.find((p) => p.id === id) || null;
 }
 
-export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, hostname: localHostname = os.hostname() }) {
+export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, hostname: localHostname = os.hostname(), broadcastWs }) {
   // 1. List paired + mDNS auto-discovered peers (auto-updating IP if a paired peer moved)
   app.get('/api/peers', (_req, res) => {
     const mdnsList = getMdnsPeers();
@@ -181,6 +181,9 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
     );
     pairedPeers.push(record);
     savePairedPeers(pairedPeers);
+    if (typeof broadcastWs === 'function') {
+      try { broadcastWs({ type: 'peers-updated' }); } catch {}
+    }
     res.json({ status: 'ok', peer: { id, hostname, ip, port, platform, url: record.url, paired: true } });
   });
 
@@ -248,22 +251,40 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
         const peer = getPeerById(toPeerId);
         if (!peer) return res.status(404).json({ error: 'Target peer not paired' });
 
+        async function uploadItemToPeer(localPath, remoteDir) {
+          const st = await fsp.stat(localPath);
+          const name = path.basename(localPath);
+          if (st.isDirectory()) {
+            const subRemoteDir = remoteDir.endsWith('/') || remoteDir.endsWith('\\')
+              ? `${remoteDir}${name}`
+              : `${remoteDir}/${name}`;
+            await fetch(`${peer.url}/api/folder`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-gfm-token': peer.token },
+              body: JSON.stringify({ path: remoteDir, name })
+            }).catch(() => {});
+            const entries = await fsp.readdir(localPath);
+            for (const entry of entries) {
+              await uploadItemToPeer(path.join(localPath, entry), subRemoteDir);
+            }
+            transferred.push(name);
+          } else {
+            const buf = await fsp.readFile(localPath);
+            const fd = new FormData();
+            fd.append('files', new Blob([buf]), name);
+            const upRes = await fetch(`${peer.url}/api/upload?path=${encodeURIComponent(remoteDir)}`, {
+              method: 'POST',
+              headers: { 'x-gfm-token': peer.token },
+              body: fd
+            });
+            if (!upRes.ok) throw new Error(`Remote upload failed (${upRes.status})`);
+            transferred.push(name);
+          }
+        }
+
         for (const rawSrc of sources) {
           const src = resolveSafePath(rawSrc);
-          const st = await fsp.stat(src);
-          if (st.isDirectory()) {
-            return res.status(400).json({ error: 'Cross-machine folder transfer: please select files (or ZIP folder first)' });
-          }
-          const buf = await fsp.readFile(src);
-          const fd = new FormData();
-          fd.append('files', new Blob([buf]), path.basename(src));
-          const upRes = await fetch(`${peer.url}/api/upload?path=${encodeURIComponent(destinationDir)}`, {
-            method: 'POST',
-            headers: { 'x-gfm-token': peer.token },
-            body: fd
-          });
-          if (!upRes.ok) throw new Error(`Remote upload failed (${upRes.status})`);
-          transferred.push(path.basename(src));
+          await uploadItemToPeer(src, destinationDir);
         }
       } else if (fromPeerId !== 'local' && toPeerId === 'local') {
         // Remote Peer -> Local PC
