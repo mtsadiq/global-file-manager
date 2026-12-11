@@ -62,7 +62,7 @@ export function startMdns({ port, hostname }) {
         hostname,
         ip: lanIp,
         platform: process.platform,
-        version: '1.0.8'
+        version: '1.0.9'
       }
     });
   } catch (err) {

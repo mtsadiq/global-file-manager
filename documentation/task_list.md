@@ -83,3 +83,10 @@
 - [x] **10.2 Topbar Check Updates & Mac Local Network Button:** Add a `🔄 Check Updates` button in the top bar and a `🛡️ Allow Local Network` button for macOS in the Pairing modal.
 - [x] **10.3 macOS Auto-Install & Relaunch:** Automatically mount the downloaded `.dmg`, copy `Global File Manager.app` to `/Applications`, relaunch, and quit the old instance.
 - [x] **10.4 Version Bump (`v1.0.8`) & GitHub Release:** Bump version to `1.0.8`, verify syntax, and push/tag `v1.0.8` to GitHub.
+
+---
+
+## Milestone 11: macOS Bonjour Service Permission & Detailed Network Diagnostics (`v1.0.9`)
+- [x] **11.1 Add `NSBonjourServices` (`_globalfm._tcp`):** Register `_globalfm._tcp` in `package.json` `mac.extendInfo` so macOS triggers the Local Network permission prompt.
+- [x] **11.2 Detailed Peer Error Reporting:** Surface underlying `err.cause.code` and macOS Local Network guidance when a peer connection fails.
+- [x] **11.3 Version Bump (`v1.0.9`) & GitHub Release:** Bump version to `1.0.9`, verify syntax, and push/tag `v1.0.9` to GitHub.

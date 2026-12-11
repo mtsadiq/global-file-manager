@@ -161,7 +161,11 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
         peer: { id: record.id, hostname: record.hostname, ip: record.ip, port: record.port, platform: record.platform, url: record.url, paired: true }
       });
     } catch (err) {
-      res.status(502).json({ error: `Connection failed: ${err.message}` });
+      const detail = err.cause?.code || err.cause?.message || err.message;
+      const hint = (process.platform === 'darwin' && /EPERM|EACCES|EHOSTUNREACH|fetch failed/i.test(String(detail)))
+        ? ' (Check macOS System Settings → Privacy & Security → Local Network)'
+        : '';
+      res.status(502).json({ error: `Connection failed: ${detail}${hint}` });
     }
   });
 
@@ -231,7 +235,8 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
       }
     } catch (err) {
       if (!res.headersSent) {
-        res.status(502).json({ error: `Peer unreachable: ${err.message}` });
+        const detail = err.cause?.code || err.cause?.message || err.message;
+        res.status(502).json({ error: `Peer unreachable: ${detail}` });
       }
     }
   });
