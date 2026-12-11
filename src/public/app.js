@@ -831,18 +831,48 @@ async function transferSelected(mode, explicitPaths = null, overwrite = false) {
       });
       notify(`Uploaded ${paths.length} file(s) → FTP/SFTP Pane ${dstPane.id}!`);
     } else if (srcPane.machineId !== dstPane.machineId) {
-      notify(`Transferring ${paths.length} item(s) across Wi-Fi...`);
-      await api('/api/transfer/peer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fromPeerId: srcPane.machineId,
-          toPeerId: dstPane.machineId,
-          sources: paths,
-          destinationDir: dstPane.path
-        })
-      });
-      notify(`Transferred ${paths.length} item(s) across Wi-Fi → Pane ${dstPane.id}!`);
+      const box = document.getElementById('transferProgressToast');
+      const statsEl = document.getElementById('transferProgressStats');
+      const fileEl = document.getElementById('transferProgressFile');
+      const fillEl = document.getElementById('transferProgressFill');
+      if (box) box.style.display = 'block';
+      if (statsEl) statsEl.textContent = 'Starting...';
+      if (fileEl) fileEl.textContent = `Transferring ${paths.length} item(s)...`;
+      if (fillEl) fillEl.style.width = '20%';
+
+      const pollTransfer = setInterval(async () => {
+        try {
+          const p = await fetch('/api/transfer/progress').then((r) => r.json());
+          if (p.active) {
+            const speed = p.speedBps > 0 ? ` • ${formatBytes(p.speedBps)}/s` : '';
+            if (statsEl) statsEl.textContent = `${p.filesDone} files • ${formatBytes(p.bytesDone)}${speed}`;
+            if (fileEl) fileEl.textContent = p.currentFile ? `Copying: ${p.currentFile}` : 'Copying...';
+            if (fillEl) fillEl.style.width = `${Math.min(95, 25 + ((p.filesDone % 14) * 5))}%`;
+          }
+        } catch {}
+      }, 450);
+
+      try {
+        const result = await api('/api/transfer/peer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fromPeerId: srcPane.machineId,
+            toPeerId: dstPane.machineId,
+            sources: paths,
+            destinationDir: dstPane.path
+          })
+        });
+        clearInterval(pollTransfer);
+        if (fillEl) fillEl.style.width = '100%';
+        if (box) setTimeout(() => { box.style.display = 'none'; }, 1200);
+        const skippedNote = result.skipped ? ` (${result.skipped} skipped)` : '';
+        notify(`Transferred ${result.count || paths.length} item(s) (${formatBytes(result.bytes || 0)})${skippedNote} → Pane ${dstPane.id}!`);
+      } catch (xferErr) {
+        clearInterval(pollTransfer);
+        if (box) box.style.display = 'none';
+        throw xferErr;
+      }
     } else {
       const prefix = apiPrefix(srcPane.machineId);
       const endpoint = mode === 'move' ? `${prefix}/api/move` : `${prefix}/api/copy`;

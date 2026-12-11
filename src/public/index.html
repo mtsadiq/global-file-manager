@@ -397,6 +397,17 @@
   </div>
 </div>
 
+<div id="transferProgressToast" style="display:none; position:fixed; right:18px; bottom:44px; z-index:60; width:340px; max-width:90vw; background:var(--surface); border:1px solid var(--primary); border-radius:12px; padding:12px 14px; box-shadow:0 10px 30px rgba(0,0,0,0.45);">
+  <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; font-weight:600; margin-bottom:6px;">
+    <span>📡 Wi-Fi Transfer</span>
+    <span id="transferProgressStats" style="color:var(--primary); font-size:0.76rem;">0 files</span>
+  </div>
+  <div style="width:100%; height:7px; background:rgba(255,255,255,0.08); border-radius:999px; overflow:hidden; margin-bottom:6px;">
+    <div id="transferProgressFill" style="width:35%; height:100%; background:linear-gradient(90deg, #4fc3f7, #7c4dff); transition:width 0.3s ease;"></div>
+  </div>
+  <div id="transferProgressFile" style="font-size:0.75rem; color:var(--text-dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Preparing...</div>
+</div>
+
 <footer id="appFooter" style="position:sticky; bottom:0; z-index:40; display:flex; align-items:center; justify-content:space-between; padding:6px 14px; font-size:0.74rem; color:var(--text-dim); background:var(--surface); border-top:1px solid var(--border); flex-shrink:0;">
   <span id="footerAppVersion">Global File Manager</span>
   <span id="footerLanUrl"></span>
