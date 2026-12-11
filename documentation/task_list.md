@@ -97,3 +97,9 @@
 - [x] **12.1 Reliable Folder & Streaming Transfer Backend:** Skip `/api/download` 404 probes on folders by checking `item.type === 'folder'`, stream large files without loading into RAM, skip unreadable/broken symlinks gracefully, and expose `/api/transfer/progress`.
 - [x] **12.2 Live Transfer Progress Bar UI:** Display a real-time progress bar showing current file name, files copied, MB transferred, and transfer speed during cross-machine Copy/Sync.
 - [x] **12.3 Version Bump (`v1.0.10`) & GitHub Release:** Bump version to `1.0.10`, verify syntax, and push/tag `v1.0.10` to GitHub.
+
+---
+
+## Milestone 13: Fix macOS Auto-Updater Script (`v1.0.11`)
+- [x] **13.1 Fix macOS `.dmg` Auto-Install Shell Script:** Replace invalid `&&` join with newline-separated commands and wait for app exit before replacing `/Applications/Global File Manager.app`.
+- [x] **13.2 Version Bump (`v1.0.11`) & GitHub Release:** Bump version to `1.0.11`, verify syntax, and push/tag `v1.0.11` to GitHub.

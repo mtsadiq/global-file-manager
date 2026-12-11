@@ -147,6 +147,7 @@ export function registerUpdateRoutes(app) {
       } else if (process.platform === 'darwin') {
         const mountPoint = path.join(os.tmpdir(), `gfm_update_${Date.now()}`);
         const script = [
+          `sleep 2`,
           `hdiutil attach "${outPath}" -mountpoint "${mountPoint}" -nobrowse -quiet`,
           `if [ -d "${mountPoint}/Global File Manager.app" ]; then`,
           `  rm -rf "/Applications/Global File Manager.app"`,
@@ -158,10 +159,10 @@ export function registerUpdateRoutes(app) {
           `  hdiutil detach "${mountPoint}" -quiet || true`,
           `  open "${outPath}"`,
           `fi`
-        ].join(' && ');
+        ].join('\n');
         spawn('sh', ['-c', script], { detached: true, stdio: 'ignore' }).unref();
         res.json({ status: 'ok', message: 'Installing update to Applications & restarting...', file: outPath });
-        setTimeout(() => process.exit(0), 1200);
+        setTimeout(() => process.exit(0), 1000);
       } else {
         try { fs.chmodSync(outPath, 0o755); } catch {}
         spawn(outPath, [], { detached: true, stdio: 'ignore' }).unref();
