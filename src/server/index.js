@@ -34,7 +34,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws/live' });
-  let mdns = startMdns({ port, hostname });
+  let mdns = startMdns({ port, hostname, version: '1.1.0' });
   let lastLanIp = getLanIp();
 
   function getServerInfo() {
@@ -42,7 +42,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
     return {
       status: 'ok',
       app: 'Global File Manager',
-      version: '1.0.12',
+      version: '1.1.0',
       hostname,
       platform: process.platform,
       lanIp,
@@ -85,6 +85,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
   });
   registerPeerRoutes(app, {
     getMdnsPeers: () => mdns.getPeers(),
+    scanSubnet: () => mdns.scanSubnet(),
     port,
     hostname,
     broadcastWs
@@ -124,7 +125,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
       lastLanIp = newIp;
       console.log(`[Network] LAN IP changed: ${oldIp} -> ${newIp}. Refreshing mDNS...`);
       try { mdns.stop(); } catch {}
-      mdns = startMdns({ port, hostname });
+      mdns = startMdns({ port, hostname, version: '1.1.0' });
       const info = getServerInfo();
       broadcastWs({ type: 'network', data: info });
       if (typeof opts.onNetworkChange === 'function') {
@@ -160,7 +161,7 @@ export function startServer(port = Number(process.env.PORT) || 8080, opts = {}) 
 }
 
 // Run directly when invoked via `node src/server/index.js`
-const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+const isDirectRun = process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === __filename.toLowerCase();
 if (isDirectRun) {
   startServer().then((instance) => {
     const shutdown = () => {

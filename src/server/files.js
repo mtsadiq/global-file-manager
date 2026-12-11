@@ -199,7 +199,7 @@ export function registerFileRoutes(app) {
       if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
         return res.status(404).json({ error: 'File not found' });
       }
-      res.download(filePath, path.basename(filePath));
+      res.download(filePath, path.basename(filePath), { dotfiles: 'allow' });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
@@ -252,16 +252,17 @@ export function registerFileRoutes(app) {
     res.json({ status: 'ok', count: uploaded.length, files: uploaded });
   });
 
-  // 6. Create new folder
+  // 6. Create new folder (idempotent recursive mkdir for reliable cross-machine Copy/Sync)
   app.post('/api/folder', async (req, res) => {
     try {
-      const { parentPath, name } = req.body || {};
+      const parentPath = req.body?.parentPath || req.body?.path;
+      const name = req.body?.name;
       if (!name || /[<>:"/\\|?*]/.test(name)) {
         return res.status(400).json({ error: 'Invalid folder name' });
       }
       const parent = resolveSafePath(parentPath);
       const newDir = path.join(parent, name.trim());
-      await fsp.mkdir(newDir, { recursive: false });
+      await fsp.mkdir(newDir, { recursive: true });
       folderSizeCache.clear();
       res.json({ status: 'ok', path: newDir });
     } catch (err) {

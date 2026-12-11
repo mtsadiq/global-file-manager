@@ -152,6 +152,7 @@ export function registerUpdateRoutes(app) {
           `if [ -d "${mountPoint}/Global File Manager.app" ]; then`,
           `  rm -rf "/Applications/Global File Manager.app"`,
           `  ditto "${mountPoint}/Global File Manager.app" "/Applications/Global File Manager.app"`,
+          `  xattr -cr "/Applications/Global File Manager.app" || true`,
           `  hdiutil detach "${mountPoint}" -quiet || true`,
           `  sleep 1`,
           `  open -n "/Applications/Global File Manager.app"`,

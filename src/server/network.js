@@ -13,9 +13,9 @@ export function getLanIp() {
     if (!addrs) continue;
     for (const addr of addrs) {
       if (addr.family === 'IPv4' && !addr.internal) {
-        // Deprioritize virtual adapters (WSL, Hyper-V, VirtualBox, Docker) and link-local (169.254.x.x)
+        // Deprioritize virtual adapters (Windows WSL/Hyper-V, macOS utun/awdl, Linux docker/veth/virbr/wg) and link-local (169.254.x.x)
         const lower = name.toLowerCase();
-        const isVirtual = /vethernet|wsl|docker|virtual|vmware|loopback|tailscale|utun|awdl|llw/.test(lower);
+        const isVirtual = /^(br-|virbr|veth|tun|tap|wg\d)|vethernet|wsl|docker|virtual|vmware|loopback|tailscale|utun|awdl|llw/.test(lower);
         const isLinkLocal = addr.address.startsWith('169.254.');
         candidates.push({ address: addr.address, isVirtual, isLinkLocal, name });
       }
@@ -41,29 +41,38 @@ export async function generateQrDataUrl(url) {
 }
 
 /**
- * Advertises this machine via mDNS and discovers peer Global File Manager hosts on the LAN.
+ * Advertises this machine via mDNS AND performs fast unicast /24 subnet discovery
+ * so Windows, macOS, and Linux peers find each other even on routers that block multicast mDNS.
  */
-export function startMdns({ port, hostname }) {
-  const bonjour = new Bonjour();
+export function startMdns({ port, hostname, version = '1.1.0' }) {
+  const lanIp = getLanIp();
+  const bonjourOpts = (lanIp && lanIp !== '127.0.0.1') ? { interface: lanIp } : undefined;
+  const bonjour = new Bonjour(bonjourOpts);
   const discoveredPeers = new Map();
   const instanceName = `Global File Manager (${hostname})`;
-
-  const lanIp = getLanIp();
   const safeHost = hostname.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'machine';
+
+  let stopped = false;
+  let activeScanPromise = null;
 
   let service = null;
   try {
+    const suffix = port === 8080 ? '' : ` :${port}`;
     service = bonjour.publish({
-      name: instanceName,
+      name: `${instanceName}${suffix}`,
       type: 'globalfm',
       port,
       host: `globalfm-${safeHost}.local`,
+      probe: false,
       txt: {
         hostname,
         ip: lanIp,
         platform: process.platform,
-        version: '1.0.12'
+        version
       }
+    });
+    service?.on?.('error', (err) => {
+      console.warn('[mDNS] Service error:', err.message);
     });
   } catch (err) {
     console.warn('[mDNS] Could not publish service:', err.message);
@@ -83,6 +92,7 @@ export function startMdns({ port, hostname }) {
       found.addresses?.find((a) => isValidLanIpv4(a)) ||
       (isValidLanIpv4(found.referer?.address) ? found.referer.address : null) ||
       found.host;
+    if (ip === lanIp) return;
     discoveredPeers.set(peerHost, {
       name: found.name,
       hostname: peerHost,
@@ -98,9 +108,73 @@ export function startMdns({ port, hostname }) {
     discoveredPeers.delete(peerHost);
   });
 
+  /**
+   * Fast unicast /24 HTTP probe fallback for routers that isolate/drop multicast mDNS.
+   */
+  async function scanSubnet() {
+    if (stopped) return Array.from(discoveredPeers.values());
+    if (activeScanPromise) return activeScanPromise;
+
+    activeScanPromise = (async () => {
+      try {
+        const currentIp = getLanIp();
+        if (!isValidLanIpv4(currentIp)) return Array.from(discoveredPeers.values());
+        const parts = currentIp.split('.');
+        const selfHostOctet = Number(parts[3]);
+        const prefix = `${parts[0]}.${parts[1]}.${parts[2]}.`;
+
+        const targets = [];
+        for (let i = 1; i <= 254; i++) {
+          if (i !== selfHostOctet) targets.push(`${prefix}${i}`);
+        }
+
+        const BATCH_SIZE = 32;
+        for (let idx = 0; idx < targets.length; idx += BATCH_SIZE) {
+          if (stopped) break;
+          const batch = targets.slice(idx, idx + BATCH_SIZE);
+          await Promise.all(
+            batch.map(async (ip) => {
+              try {
+                const res = await fetch(`http://${ip}:${port}/api/health`, {
+                  signal: AbortSignal.timeout(750)
+                });
+                if (!res.ok) return;
+                const data = await res.json();
+                if (data?.app === 'Global File Manager' && data.hostname && data.hostname !== hostname) {
+                  discoveredPeers.set(data.hostname, {
+                    name: `Global File Manager (${data.hostname})`,
+                    hostname: data.hostname,
+                    ip,
+                    port: Number(data.port) || port,
+                    platform: data.platform || 'unknown',
+                    url: `http://${ip}:${Number(data.port) || port}`
+                  });
+                }
+              } catch {
+                // Host offline or not running Global File Manager
+              }
+            })
+          );
+        }
+      } catch {}
+      activeScanPromise = null;
+      return Array.from(discoveredPeers.values());
+    })();
+
+    return activeScanPromise;
+  }
+
+  // Trigger an automatic background Wi-Fi scan 2s after startup
+  const initialScanTimer = setTimeout(() => {
+    scanSubnet().catch(() => {});
+  }, 2000);
+
   return {
     getPeers: () => Array.from(discoveredPeers.values()),
+    scanSubnet,
     stop: () => {
+      stopped = true;
+      clearTimeout(initialScanTimer);
       try { browser?.stop(); } catch {}
       try { service?.stop?.(); } catch {}
       try { bonjour.destroy(); } catch {}

@@ -113,7 +113,10 @@ export async function scanDrives() {
       if (
         item.mount.startsWith('/snap/') ||
         item.mount.startsWith('/run/') ||
-        item.mount.startsWith('/dev')
+        item.mount.startsWith('/dev') ||
+        item.mount.startsWith('/proc') ||
+        item.mount.startsWith('/sys') ||
+        item.mount.startsWith('/boot/efi')
       ) {
         continue;
       }
@@ -137,7 +140,9 @@ export async function scanDrives() {
       displayName = `Drive (${mountPath.replace('\\', '')})`;
     } else if (IS_MAC && mountPath === '/') {
       displayName = 'Macintosh HD';
-    } else if (mountPath.startsWith('/Volumes/')) {
+    } else if (!IS_WIN && mountPath === '/') {
+      displayName = 'Linux Root (/)';
+    } else if (mountPath.startsWith('/Volumes/') || mountPath.startsWith('/media/') || mountPath.startsWith('/mnt/')) {
       displayName = path.basename(mountPath);
     }
 

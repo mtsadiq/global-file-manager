@@ -110,3 +110,12 @@
 - [x] **14.1 Fix Recursive Folder Download (`entries`):** Read `listData.entries || listData.items` in `peers.js` so all subfolders and dot-folders (`.git`, `.idea`, `app`, etc.) copy completely.
 - [x] **14.2 Use Electron Native `net.fetch` on Desktop:** Route peer HTTP calls through `electron.net.fetch` when running inside the desktop app so macOS Local Network permission works reliably.
 - [x] **14.3 Version Bump (`v1.0.12`) & GitHub Release:** Bump version to `1.0.12`, verify syntax, and push/tag `v1.0.12` to GitHub.
+
+---
+
+## Milestone 15: Comprehensive Cross-Platform Audit & End-to-End Fix (`v1.1.0`)
+- [x] **15.1 macOS Sequoia `LC_UUID` Patch & Entitlements Signing:** Added `scripts/afterPack.cjs` and `scripts/entitlements.mac.plist` to patch stock Electron Mach-O `LC_UUID` collisions and ad-hoc sign with Local Network entitlements (`network.client` / `network.server`), plus `xattr -cr` quarantine cleanup in `updater.js`.
+- [x] **15.2 Unicast Wi-Fi `/24` Subnet Discovery & Linux Polish:** Bound mDNS to the active LAN IP and added a fast unicast `/24` HTTP subnet scanner in `network.js` so Windows, macOS, and Linux discover each other even on routers that block multicast mDNS, plus Linux virtual interface/mount filtering.
+- [x] **15.3 Two-Way Folder Copy (`parentPath`), Zero-RAM Upload & Live Byte Progress:** Fixed `POST /api/folder` (`parentPath` + `recursive: true`), added `fs.openAsBlob` zero-RAM file uploads, chunk-level download progress, cross-machine `Move`, `Peer A → Peer B` relay, and `Readable.toWeb(req)` proxy streaming.
+- [x] **15.4 Remote Pane Actions, Tools Machine Switcher & Live Pane Sync:** Fixed `peers-updated` (`refreshPeers`), `401` (`openMachinesModal`), automatic Pane 2 peer activation, and routed all remote pane actions (`+ Folder`, `Rename`, `Delete`, `Upload`, `Download`, `ZIP`, `Preview`) and Tools (8 Cards) through `apiPrefix`.
+- [x] **15.5 End-to-End Two-Server Verification & GitHub Release (`v1.1.0`):** Verified syntax, Mach-O `LC_UUID` binary patcher, two-way pairing, recursive dot-folder transfers in both directions, and remote proxy operations; tagged and pushed `v1.1.0`.

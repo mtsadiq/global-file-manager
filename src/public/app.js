@@ -67,7 +67,7 @@ async function api(url, options = {}) {
   if (res.status === 401) {
     if (String(url).startsWith('/api/peer-proxy/')) {
       notify('Remote machine session expired — please unpair (✕) and pair again with its PIN.', true);
-      openPeersModal();
+      openMachinesModal();
       throw new Error('Remote peer session expired — re-pair needed');
     }
     document.getElementById('pinLockModal').classList.add('open');
@@ -89,7 +89,7 @@ async function init() {
     document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
     const verEl = document.getElementById('footerAppVersion');
     const urlEl = document.getElementById('footerLanUrl');
-    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.0.8'}`;
+    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.0'}`;
     if (urlEl) urlEl.textContent = state.server.url ? `Wi-Fi: ${state.server.url}` : '';
     const macNetBtn = document.getElementById('btnMacLocalNet');
     if (macNetBtn && state.server.platform === 'darwin') macNetBtn.style.display = 'inline-flex';
@@ -287,6 +287,12 @@ async function loadDrivesAndInitPanes() {
 
   await Promise.all([loadPaneDirectory(1), loadPaneDirectory(2)]);
   renderPanes();
+
+  // If a paired peer is already online, automatically open it in Pane 2 so Dual-Pane Commander is ready immediately
+  const firstPaired = state.peers.find((p) => p.paired);
+  if (firstPaired && state.panes[0]?.machineId === 'local' && state.panes[1]?.machineId === 'local') {
+    switchPaneMachine(2, firstPaired.id, true).catch(() => {});
+  }
 }
 
 function updateToolsStorageBanner(data) {
@@ -765,9 +771,10 @@ function clearSelectionInActivePane() {
 }
 
 function downloadSelectedZip() {
-  const paths = Array.from(getPane(state.activePaneId).selectedPaths);
+  const pane = getPane(state.activePaneId);
+  const paths = Array.from(pane.selectedPaths);
   if (!paths.length) return notify('Select at least one item first', true);
-  downloadZip(paths);
+  downloadZip(paths, pane.machineId);
 }
 
 function deleteSelectedInActivePane() {
@@ -783,7 +790,7 @@ async function handleEntryDblClick(paneId, entryPath) {
   if (!entry) return;
   if (entry.isDirectory) {
     navigatePane(paneId, entry.path);
-  } else if (state.auth.isLocal) {
+  } else if (state.auth.isLocal && pane.machineId === 'local') {
     try {
       await api('/api/open', {
         method: 'POST',
@@ -795,7 +802,12 @@ async function handleEntryDblClick(paneId, entryPath) {
       notify(err.message, true);
     }
   } else {
-    window.location.href = `/api/download?path=${encodeURIComponent(entry.path)}`;
+    const ext = (entry.ext || '').toLowerCase();
+    if (['.jpg','.jpeg','.png','.gif','.webp','.bmp','.svg','.mp4','.mov','.webm','.mkv','.mp3','.wav','.ogg','.m4a','.flac','.aac'].includes(ext)) {
+      openSingleLightbox(entry, pane.machineId);
+    } else {
+      window.location.href = `${apiPrefix(pane.machineId)}/api/download?path=${encodeURIComponent(entry.path)}`;
+    }
   }
 }
 
@@ -860,14 +872,16 @@ async function transferSelected(mode, explicitPaths = null, overwrite = false) {
             fromPeerId: srcPane.machineId,
             toPeerId: dstPane.machineId,
             sources: paths,
-            destinationDir: dstPane.path
+            destinationDir: dstPane.path,
+            mode: mode === 'move' ? 'move' : 'copy'
           })
         });
         clearInterval(pollTransfer);
         if (fillEl) fillEl.style.width = '100%';
         if (box) setTimeout(() => { box.style.display = 'none'; }, 1200);
         const skippedNote = result.skipped ? ` (${result.skipped} skipped)` : '';
-        notify(`Transferred ${result.count || paths.length} item(s) (${formatBytes(result.bytes || 0)})${skippedNote} → Pane ${dstPane.id}!`);
+        const verb = mode === 'move' ? 'Moved' : 'Transferred';
+        notify(`${verb} ${result.count || paths.length} item(s) (${formatBytes(result.bytes || 0)})${skippedNote} → Pane ${dstPane.id}!`);
       } catch (xferErr) {
         clearInterval(pollTransfer);
         if (box) box.style.display = 'none';
@@ -895,9 +909,11 @@ function syncSelectedToTarget(explicitPaths = null) {
 
 function promptNewFolder() {
   const pane = getPane(state.activePaneId);
+  if (pane.source === 'ftp') return notify('New folder on FTP/SFTP is not supported yet', true);
+  const prefix = apiPrefix(pane.machineId);
   openInputModal('New Folder', `Create folder inside ${pane.path}`, '', async (name) => {
     if (!name.trim()) return;
-    await api('/api/folder', {
+    await api(`${prefix}/api/folder`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ parentPath: pane.path, name: name.trim() })
@@ -908,10 +924,13 @@ function promptNewFolder() {
 }
 
 function promptRename(paneId, entryPath) {
+  const pane = getPane(paneId);
+  if (pane.source === 'ftp') return notify('Rename on FTP/SFTP is not supported yet', true);
+  const prefix = apiPrefix(pane.machineId);
   const currentName = entryPath.split(/[\\/]/).pop();
   openInputModal('Rename Item', `Rename "${currentName}"`, currentName, async (newName) => {
     if (!newName.trim() || newName.trim() === currentName) return;
-    await api('/api/rename', {
+    await api(`${prefix}/api/rename`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ oldPath: entryPath, newName: newName.trim() })
@@ -934,12 +953,15 @@ function openConfirmModal(title, message, onConfirm) {
 
 function deleteItems(paneId, paths) {
   if (!paths.length) return;
+  const pane = getPane(paneId);
+  if (pane.source === 'ftp') return notify('Delete on FTP/SFTP is not supported yet', true);
+  const prefix = apiPrefix(pane.machineId);
   openConfirmModal(
     'Delete Selected Items',
     `Permanently delete ${paths.length} item(s)? This cannot be undone.`,
     async () => {
       try {
-        await api('/api/files', {
+        await api(`${prefix}/api/files`, {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ paths })
@@ -972,7 +994,7 @@ function uploadFilesToPane(paneId, fileList) {
   fill.style.width = '0%';
 
   const xhr = new XMLHttpRequest();
-  xhr.open('POST', `/api/upload?path=${encodeURIComponent(pane.path)}`);
+  xhr.open('POST', `${apiPrefix(pane.machineId)}/api/upload?path=${encodeURIComponent(pane.path)}`);
   xhr.upload.onprogress = (ev) => {
     if (ev.lengthComputable) {
       const pct = Math.round((ev.loaded / ev.total) * 100);
@@ -1005,8 +1027,8 @@ function triggerUpload() {
   inp.click();
 }
 
-async function downloadZip(paths) {
-  const res = await fetch('/api/download-zip', {
+async function downloadZip(paths, machineId = 'local') {
+  const res = await fetch(`${apiPrefix(machineId)}/api/download-zip`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paths })
@@ -1055,17 +1077,17 @@ function openContextMenu(e, paneId, entryPath) {
     addItem(`✂️ Move → Pane ${state.targetPaneId}`, () => transferSelected('move', selected, false));
     addSep();
   }
-  if (state.auth.isLocal && entry) {
+  if (state.auth.isLocal && pane.machineId === 'local' && entry) {
     addItem('🚀 Open in Native App', () => handleEntryDblClick(paneId, entryPath));
   }
   if (entry && !entry.isDirectory) {
     const ext = (entry.ext || '').toLowerCase();
     if (['.jpg','.jpeg','.png','.gif','.webp','.bmp','.svg','.mp4','.mov','.webm','.mkv','.mp3','.wav','.ogg','.m4a','.flac','.aac'].includes(ext)) {
-      addItem('👁️ Preview in Lightbox', () => openSingleLightbox(entry));
+      addItem('👁️ Preview in Lightbox', () => openSingleLightbox(entry, pane.machineId));
     }
-    addItem('⬇️ Download File', () => { window.location.href = `/api/download?path=${encodeURIComponent(entryPath)}`; });
+    addItem('⬇️ Download File', () => { window.location.href = `${apiPrefix(pane.machineId)}/api/download?path=${encodeURIComponent(entryPath)}`; });
   }
-  addItem('📦 Download as ZIP', () => downloadZip(selected));
+  addItem('📦 Download as ZIP', () => downloadZip(selected, pane.machineId));
   addSep();
   if (selected.length === 1) {
     addItem('✏️ Rename', () => promptRename(paneId, entryPath));
@@ -1237,17 +1259,19 @@ function switchSection(name) {
 }
 
 // --- Media Explorer & Lightbox (Task 2.4) ---
-const mediaState = { type: 'image', files: [], filtered: [], lbIndex: -1 };
+const mediaState = { type: 'image', files: [], filtered: [], lbIndex: -1, machineId: 'local' };
 
 function openMediaExplorer(type) {
   mediaState.type = type;
+  mediaState.machineId = state.toolsMachineId || 'local';
   const titles = { image: '🖼️ Image Explorer', video: '🎬 Video Explorer', audio: '🎵 Audio Explorer' };
   document.getElementById('mediaTitle').textContent = titles[type] || 'Media Explorer';
   document.getElementById('mediaSearchInput').value = '';
 
+  const toolDrives = state.peerCache.get(mediaState.machineId)?.drives || state.drives;
   const sel = document.getElementById('mediaRootSelect');
   sel.innerHTML = `<option value="">Default User Folders</option>` +
-    state.drives.map(d => `<option value="${esc(d.mount)}">Scan ${esc(d.name)}</option>`).join('');
+    toolDrives.map(d => `<option value="${esc(d.mount)}">Scan ${esc(d.name)}</option>`).join('');
 
   switchSection('media');
   reloadMediaExplorer();
@@ -1258,10 +1282,11 @@ async function reloadMediaExplorer() {
   grid.innerHTML = '<p style="color:var(--text-dim);padding:20px;">Scanning media files...</p>';
   document.getElementById('mediaCount').textContent = '';
 
+  const prefix = apiPrefix(mediaState.machineId);
   const root = document.getElementById('mediaRootSelect').value;
   const qs = `?type=${encodeURIComponent(mediaState.type)}` + (root ? `&root=${encodeURIComponent(root)}` : '');
   try {
-    const data = await api('/api/media' + qs);
+    const data = await api(`${prefix}/api/media${qs}`);
     mediaState.files = data.files || [];
     renderMediaGrid();
   } catch (err) {
@@ -1280,9 +1305,10 @@ function renderMediaGrid() {
     return;
   }
 
+  const prefix = apiPrefix(mediaState.machineId);
   grid.innerHTML = mediaState.filtered.map((f, idx) => {
     const thumb = mediaState.type === 'image'
-      ? `<img src="/api/stream?path=${encodeURIComponent(f.path)}" loading="lazy" alt="${esc(f.name)}">`
+      ? `<img src="${prefix}/api/stream?path=${encodeURIComponent(f.path)}" loading="lazy" alt="${esc(f.name)}">`
       : `<span style="font-size:2.6rem;" aria-hidden="true">${mediaState.type === 'video' ? '🎬' : '🎵'}</span>`;
     return `
       <button class="media-card" onclick="openLightboxAt(${idx})">
@@ -1295,7 +1321,8 @@ function renderMediaGrid() {
   }).join('');
 }
 
-function openSingleLightbox(entry) {
+function openSingleLightbox(entry, machineId = 'local') {
+  mediaState.machineId = machineId || 'local';
   mediaState.filtered = [entry];
   openLightboxAt(0);
 }
@@ -1323,10 +1350,11 @@ function renderLightbox() {
   const f = mediaState.filtered[mediaState.lbIndex];
   if (!f) return;
   const ext = (f.ext || '').toLowerCase();
-  const streamUrl = `/api/stream?path=${encodeURIComponent(f.path)}`;
+  const prefix = apiPrefix(mediaState.machineId);
+  const streamUrl = `${prefix}/api/stream?path=${encodeURIComponent(f.path)}`;
 
   document.getElementById('lightboxTitle').textContent = `${f.name} (${formatBytes(f.size)})`;
-  document.getElementById('lightboxDownload').href = `/api/download?path=${encodeURIComponent(f.path)}`;
+  document.getElementById('lightboxDownload').href = `${prefix}/api/download?path=${encodeURIComponent(f.path)}`;
   document.getElementById('lbPrev').style.display = mediaState.lbIndex > 0 ? 'block' : 'none';
   document.getElementById('lbNext').style.display = mediaState.lbIndex < mediaState.filtered.length - 1 ? 'block' : 'none';
 
@@ -1351,9 +1379,10 @@ document.addEventListener('keydown', (e) => {
 const dupState = { groups: [], selected: new Set() };
 
 function openDuplicateCleaner() {
+  const toolDrives = state.peerCache.get(state.toolsMachineId)?.drives || state.drives;
   const sel = document.getElementById('dupRootSelect');
   sel.innerHTML = `<option value="">Default User Folders (Fast)</option>` +
-    state.drives.map(d => `<option value="${esc(d.mount)}">Scan ${esc(d.name)}</option>`).join('');
+    toolDrives.map(d => `<option value="${esc(d.mount)}">Scan ${esc(d.name)}</option>`).join('');
   document.getElementById('dupSummary').textContent = 'Pick a folder or click Scan Now';
   document.getElementById('dupContainer').innerHTML = '<p style="color:var(--text-dim);padding:24px;text-align:center;">Click <strong>🔍 Scan Now</strong> to find 100% identical duplicate files using SHA-256 verification.</p>';
   dupState.groups = [];
@@ -1369,10 +1398,11 @@ async function runDuplicateScan() {
   dupState.selected.clear();
   updateDupButtons();
 
+  const prefix = apiPrefix(state.toolsMachineId);
   const root = document.getElementById('dupRootSelect').value;
   const qs = root ? `?root=${encodeURIComponent(root)}` : '';
   try {
-    const data = await api('/api/duplicates/scan' + qs);
+    const data = await api(`${prefix}/api/duplicates/scan${qs}`);
     dupState.groups = data.groups || [];
     document.getElementById('dupSummary').textContent =
       `Scanned ${data.scannedFiles} files • ${data.groupCount} duplicate groups • ${formatBytes(data.reclaimableBytes)} reclaimable`;
@@ -1390,13 +1420,14 @@ function renderDuplicates() {
     return;
   }
 
+  const prefix = apiPrefix(state.toolsMachineId);
   const imgExts = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']);
   container.innerHTML = dupState.groups.map((g, gIdx) => {
     const rows = g.files.map((f, fIdx) => {
       const isSel = dupState.selected.has(f.path);
       const safePath = esc(f.path.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
       const thumb = imgExts.has(f.ext)
-        ? `<img class="dup-thumb" src="/api/stream?path=${encodeURIComponent(f.path)}" loading="lazy" alt="">`
+        ? `<img class="dup-thumb" src="${prefix}/api/stream?path=${encodeURIComponent(f.path)}" loading="lazy" alt="">`
         : `<span style="font-size:1.5rem;width:38px;text-align:center;" aria-hidden="true">${fileIcon(f)}</span>`;
       const tag = fIdx === 0 ? `<span class="pane-badge target-tag">Original</span>` : `<span class="pane-badge idle-tag">Duplicate</span>`;
       return `
@@ -1454,7 +1485,7 @@ function deleteSelectedDuplicates() {
     `Permanently delete ${paths.length} selected duplicate file(s)? Originals will remain untouched.`,
     async () => {
       try {
-        await api('/api/files', {
+        await api(`${apiPrefix(state.toolsMachineId)}/api/files`, {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ paths })
@@ -1482,7 +1513,7 @@ async function reloadVault() {
   const grid = document.getElementById('vaultGrid');
   grid.innerHTML = '<p style="color:var(--text-dim);padding:20px;">Loading installers...</p>';
   try {
-    const data = await api('/api/vault');
+    const data = await api(`${apiPrefix(state.toolsMachineId)}/api/vault`);
     vaultState.items = data.items || [];
     renderVault();
   } catch (err) {
@@ -1504,6 +1535,7 @@ function renderVault() {
     return;
   }
 
+  const prefix = apiPrefix(state.toolsMachineId);
   grid.innerHTML = filtered.map(it => {
     const safePath = esc(it.path.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
     const tagClass = it.platformTag === 'macOS' ? 'target-tag' : (it.platformTag === 'Windows' ? 'active-tag' : 'idle-tag');
@@ -1516,7 +1548,7 @@ function renderVault() {
         <div class="media-name" title="${esc(it.name)}">${esc(it.name)}</div>
         <div class="media-sub">${formatBytes(it.size)} • ${esc(it.source)}</div>
         <div style="display:flex; gap:6px; margin-top:6px;">
-          <a class="btn btn-xs btn-primary" style="flex:1;justify-content:center;text-decoration:none;" href="/api/download?path=${encodeURIComponent(it.path)}">⬇ Download</a>
+          <a class="btn btn-xs btn-primary" style="flex:1;justify-content:center;text-decoration:none;" href="${prefix}/api/download?path=${encodeURIComponent(it.path)}">⬇ Download</a>
           <button class="btn btn-xs btn-danger" aria-label="Delete installer" title="Delete installer" onclick="deleteVaultItem('${safePath}')">🗑️</button>
         </div>
       </div>`;
@@ -1532,7 +1564,7 @@ function triggerVaultUpload() {
     for (const f of inp.files) fd.append('files', f);
     try {
       notify(`Uploading ${inp.files.length} installer(s) to Vault...`);
-      await api('/api/vault/upload', { method: 'POST', body: fd });
+      await api(`${apiPrefix(state.toolsMachineId)}/api/vault/upload`, { method: 'POST', body: fd });
       notify('Installer(s) added to Vault!');
       await reloadVault();
     } catch (err) {
@@ -1544,7 +1576,7 @@ function triggerVaultUpload() {
 
 function deleteVaultItem(filePath) {
   openConfirmModal('Delete Installer', 'Permanently delete this installer file?', async () => {
-    await api('/api/files', {
+    await api(`${apiPrefix(state.toolsMachineId)}/api/files`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: [filePath] })
@@ -1580,7 +1612,7 @@ function connectLiveSocket() {
           openQrModal();
         }
       } else if (msg.type === 'peers-updated') {
-        if (typeof loadPeers === 'function') loadPeers();
+        refreshPeers(false, true);
       }
     } catch {}
   };
@@ -1597,7 +1629,7 @@ async function openClipboard() {
 
 async function pullHostClipboard() {
   try {
-    const data = await api('/api/clipboard');
+    const data = await api(`${apiPrefix(state.toolsMachineId)}/api/clipboard`);
     document.getElementById('clipboardTextarea').value = data.text || '';
     renderClipboardHistory(data.history || []);
   } catch (err) {
@@ -1609,7 +1641,7 @@ async function pushToHostClipboard() {
   const text = document.getElementById('clipboardTextarea').value;
   if (!text.trim()) return notify('Enter or paste some text first', true);
   try {
-    const data = await api('/api/clipboard', {
+    const data = await api(`${apiPrefix(state.toolsMachineId)}/api/clipboard`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text })
@@ -1653,7 +1685,7 @@ async function openSystemMonitor() {
   switchSection('monitor');
   connectLiveSocket();
   try {
-    const data = await api('/api/system');
+    const data = await api(`${apiPrefix(state.toolsMachineId)}/api/system`);
     updateMonitorUI(data);
     renderMonitorDrives(data.drives || []);
   } catch (err) {
@@ -1721,11 +1753,22 @@ async function openMachinesModal() {
   await refreshPeers();
 }
 
-async function refreshPeers() {
+async function refreshPeers(activeScan = false, autoOpenInPane2 = false) {
   try {
-    const data = await api('/api/peers');
+    if (activeScan) notify('Scanning Wi-Fi for Global File Manager computers...');
+    const data = await api(activeScan ? '/api/peers?scan=1' : '/api/peers');
     state.peers = data.peers || [];
     renderMachinesModal();
+    renderPanes();
+    if (activeScan) {
+      notify(state.peers.length ? `Found ${state.peers.length} computer(s) on Wi-Fi!` : 'No other Global File Manager computers found on this Wi-Fi.');
+    }
+    if (autoOpenInPane2 && state.panes[0]?.machineId === 'local' && state.panes[1]?.machineId === 'local') {
+      const firstPaired = state.peers.find((p) => p.paired);
+      if (firstPaired) {
+        switchPaneMachine(2, firstPaired.id, true).catch(() => {});
+      }
+    }
   } catch (err) {
     notify(err.message, true);
   }
@@ -1783,8 +1826,7 @@ async function pairRemoteMachine() {
     });
     notify(`Paired with ${res.peer.hostname}! Select it in any pane dropdown.`);
     document.getElementById('pairPinInput').value = '';
-    await refreshPeers();
-    renderPanes();
+    await refreshPeers(false, true);
   } catch (err) {
     notify(err.message, true);
   }
@@ -1819,7 +1861,7 @@ async function selectToolsMachine(machineId) {
 
 let pendingFtpPaneId = 2;
 
-async function switchPaneMachine(paneId, machineId) {
+async function switchPaneMachine(paneId, machineId, silentFallback = false) {
   if (machineId === '__pair__') {
     renderPanes();
     return openMachinesModal();
@@ -1840,6 +1882,8 @@ async function switchPaneMachine(paneId, machineId) {
     pane.activeTabIdx = 0;
     return loadPaneDirectory(paneId);
   }
+  const prevMachineId = pane.machineId;
+  const prevSource = pane.source;
   pane.machineId = machineId;
   pane.source = machineId === 'local' ? 'local' : 'peer';
   try {
@@ -1854,7 +1898,10 @@ async function switchPaneMachine(paneId, machineId) {
     pane.activeTabIdx = 0;
     await loadPaneDirectory(paneId);
   } catch (err) {
-    notify(err.message, true);
+    pane.machineId = prevMachineId || 'local';
+    pane.source = prevSource || 'local';
+    renderPanes();
+    if (!silentFallback) notify(err.message, true);
   }
 }
 
