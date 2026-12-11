@@ -103,3 +103,10 @@
 ## Milestone 13: Fix macOS Auto-Updater Script (`v1.0.11`)
 - [x] **13.1 Fix macOS `.dmg` Auto-Install Shell Script:** Replace invalid `&&` join with newline-separated commands and wait for app exit before replacing `/Applications/Global File Manager.app`.
 - [x] **13.2 Version Bump (`v1.0.11`) & GitHub Release:** Bump version to `1.0.11`, verify syntax, and push/tag `v1.0.11` to GitHub.
+
+---
+
+## Milestone 14: Fix Folder Copy (`entries`) & macOS Native Networking (`v1.0.12`)
+- [x] **14.1 Fix Recursive Folder Download (`entries`):** Read `listData.entries || listData.items` in `peers.js` so all subfolders and dot-folders (`.git`, `.idea`, `app`, etc.) copy completely.
+- [x] **14.2 Use Electron Native `net.fetch` on Desktop:** Route peer HTTP calls through `electron.net.fetch` when running inside the desktop app so macOS Local Network permission works reliably.
+- [x] **14.3 Version Bump (`v1.0.12`) & GitHub Release:** Bump version to `1.0.12`, verify syntax, and push/tag `v1.0.12` to GitHub.

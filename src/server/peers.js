@@ -8,6 +8,17 @@ import { resolveSafePath } from './drives.js';
 import { createSessionToken } from './auth.js';
 import { getLanIp } from './network.js';
 
+let electronNetFetch = null;
+if (process.versions?.electron) {
+  import('electron').then((m) => {
+    if (m?.net?.fetch) electronNetFetch = m.net.fetch.bind(m.net);
+  }).catch(() => {});
+}
+
+function peerFetch(url, options) {
+  return (electronNetFetch || fetch)(url, options);
+}
+
 const DATA_DIR = process.env.GFM_DATA_DIR || path.join(os.homedir(), '.global-file-manager');
 const PEERS_PATH = path.join(DATA_DIR, 'peers.json');
 
@@ -109,13 +120,13 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
       if (!ip) return res.status(400).json({ error: 'IP address is required' });
 
       const baseUrl = `http://${ip}:${port}`;
-      const healthRes = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(5000) });
+      const healthRes = await peerFetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(5000) });
       if (!healthRes.ok) {
         return res.status(502).json({ error: `Could not reach Global File Manager at ${baseUrl}` });
       }
       const health = await healthRes.json();
 
-      const authRes = await fetch(`${baseUrl}/api/auth/verify`, {
+      const authRes = await peerFetch(`${baseUrl}/api/auth/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin }),
@@ -148,7 +159,7 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
         const reverseToken = createSessionToken();
         const myIp = getLanIp();
         if (myIp && myIp !== '127.0.0.1') {
-          await fetch(`${baseUrl}/api/peers/register-reverse`, {
+          await peerFetch(`${baseUrl}/api/peers/register-reverse`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -230,7 +241,7 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
         }
       }
 
-      const upstream = await fetch(targetUrl, fetchOpts);
+      const upstream = await peerFetch(targetUrl, fetchOpts);
       res.status(upstream.status);
       upstream.headers.forEach((val, key) => {
         if (!['transfer-encoding', 'connection', 'content-encoding'].includes(key.toLowerCase())) {
@@ -299,7 +310,7 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
             const subRemoteDir = remoteDir.endsWith('/') || remoteDir.endsWith('\\')
               ? `${remoteDir}${name}`
               : `${remoteDir}/${name}`;
-            await fetch(`${peer.url}/api/folder`, {
+            await peerFetch(`${peer.url}/api/folder`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', 'x-gfm-token': peer.token },
               body: JSON.stringify({ path: remoteDir, name })
@@ -315,7 +326,7 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
               const buf = await fsp.readFile(localPath);
               const fd = new FormData();
               fd.append('files', new Blob([buf]), name);
-              const upRes = await fetch(`${peer.url}/api/upload?path=${encodeURIComponent(remoteDir)}`, {
+              const upRes = await peerFetch(`${peer.url}/api/upload?path=${encodeURIComponent(remoteDir)}`, {
                 method: 'POST',
                 headers: { 'x-gfm-token': peer.token },
                 body: fd
@@ -347,7 +358,7 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
         async function downloadFileDirect(remotePath, localParentDir, fileName) {
           updateProgress(fileName);
           try {
-            const dlRes = await fetch(`${peer.url}/api/download?path=${encodeURIComponent(remotePath)}`, {
+            const dlRes = await peerFetch(`${peer.url}/api/download?path=${encodeURIComponent(remotePath)}`, {
               headers: { 'x-gfm-token': peer.token }
             });
             if (!dlRes.ok || !dlRes.body) {
@@ -371,14 +382,15 @@ export function registerPeerRoutes(app, { getMdnsPeers, port: localPort = 8080, 
 
         async function downloadFolderFromPeer(remotePath, localParentDir, folderName) {
           updateProgress(folderName);
-          const listRes = await fetch(`${peer.url}/api/files?path=${encodeURIComponent(remotePath)}`, {
+          const listRes = await peerFetch(`${peer.url}/api/files?path=${encodeURIComponent(remotePath)}`, {
             headers: { 'x-gfm-token': peer.token }
           });
           if (!listRes.ok) return false;
           const listData = await listRes.json();
           const localSubDir = path.join(localParentDir, folderName);
           await fsp.mkdir(localSubDir, { recursive: true });
-          for (const item of (listData.items || [])) {
+          const children = listData.entries || listData.items || [];
+          for (const item of children) {
             if (item.isDirectory || item.type === 'folder' || item.type === 'directory') {
               await downloadFolderFromPeer(item.path, localSubDir, item.name);
             } else {
