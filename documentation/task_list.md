@@ -133,3 +133,11 @@
 - [x] **17.1 Backend Folder Size Cache Reset & Fresh Flag:** Exported `clearFolderSizeCache()` in `files.js`, cleared it after `POST /api/transfer/peer` in `peers.js`, and added `?fresh=1` bypass to `GET /api/folder-size`.
 - [x] **17.2 Frontend Live Size Invalidation & Expanded Folder Limit:** Added `clearPaneFolderSizes(machineId)` and `forceFreshSizes` reloads after Copy/Move/Sync/Upload/Delete/New Folder/Rename, plus expanded folder size calculation from 12 to 60 folders per pane.
 - [x] **17.3 Version Bump (`v1.1.2`) & GitHub Release:** Verified syntax across modified files and pushed/tagged `v1.1.2` to GitHub.
+
+---
+
+## Milestone 18: Smart Open-Folder Sync (`v1.1.3`)
+- [x] **18.1 Folder Tree Manifest & Mtime Preservation:** Added `scanDirectoryTree` and `GET /api/files/tree` in `files.js`, plus `?mtime=` preservation on `POST /api/upload`.
+- [x] **18.2 Smart Open-Folder Sync Endpoint:** Added `POST /api/sync/folders` in `peers.js` comparing both open panes (supporting Two-Way Sync and One-Way Active → Target, dot-folders, root-path protection, and older-peer fallback).
+- [x] **18.3 Sync Open Folders Modal & UI Flow:** Clicking **🔄 Sync** with no selection opens `#syncModal` showing both open folders so users can sync them in one click with live progress.
+- [x] **18.4 Live Two-Server Verification & GitHub Release (`v1.1.3`):** Verified syntax and live two-way sync + repeat-sync idempotency + root guard; tagged and pushed `v1.1.3`.

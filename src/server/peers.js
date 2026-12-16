@@ -5,7 +5,7 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { isProtectedPath, resolveSafePath } from './drives.js';
-import { clearFolderSizeCache } from './files.js';
+import { clearFolderSizeCache, scanDirectoryTree } from './files.js';
 import { createSessionToken } from './auth.js';
 import { getLanIp } from './network.js';
 
@@ -55,6 +55,18 @@ function joinRemotePath(remoteDir, name) {
     return remoteDir.endsWith('\\') ? `${remoteDir}${name}` : `${remoteDir}\\${name}`;
   }
   return remoteDir.endsWith('/') ? `${remoteDir}${name}` : `${remoteDir}/${name}`;
+}
+
+function isRootOrProtectedSyncPath(p) {
+  if (!p || typeof p !== 'string') return true;
+  const trimmed = p.trim();
+  if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  if (lower === '/' || lower === '/volumes' || lower === '/system' || /^[a-z]:\\?$/i.test(trimmed)) {
+    return true;
+  }
+  if (/^c:\\windows(\\|$)/i.test(trimmed)) return true;
+  return false;
 }
 
 let transferState = {
@@ -493,6 +505,325 @@ export function registerPeerRoutes(app, { getMdnsPeers, scanSubnet, port: localP
       transferState.active = false;
       transferState.error = err.message;
       res.status(500).json({ error: err.message });
+    }
+  });
+
+  // 6. Smart Open-Folder Sync (Compares both open panes and copies only missing or newer files)
+  app.post('/api/sync/folders', async (req, res) => {
+    try {
+      const {
+        leftPeerId = 'local',
+        leftPath,
+        rightPeerId = 'local',
+        rightPath,
+        direction = 'two-way'
+      } = req.body || {};
+
+      if (isRootOrProtectedSyncPath(leftPath) || isRootOrProtectedSyncPath(rightPath)) {
+        return res.status(400).json({ error: 'Cannot sync an entire drive or system root — open a specific folder in both panes first' });
+      }
+      if (leftPeerId === 'local' && isProtectedPath(resolveSafePath(leftPath))) {
+        return res.status(400).json({ error: 'Cannot sync a protected system folder' });
+      }
+      if (rightPeerId === 'local' && isProtectedPath(resolveSafePath(rightPath))) {
+        return res.status(400).json({ error: 'Cannot sync a protected system folder' });
+      }
+
+      const normLeft = leftPath.trim().replace(/[\\/]+$/, '').toLowerCase();
+      const normRight = rightPath.trim().replace(/[\\/]+$/, '').toLowerCase();
+      if (leftPeerId === rightPeerId && normLeft === normRight) {
+        return res.status(400).json({ error: 'Both panes are showing the exact same folder' });
+      }
+
+      const startedAt = Date.now();
+      transferState = { active: true, currentFile: 'Comparing both folders...', filesDone: 0, bytesDone: 0, speedBps: 0, skipped: 0, error: null };
+
+      const updateProgress = (fileName, addedBytes = 0) => {
+        transferState.currentFile = fileName;
+        if (addedBytes > 0) transferState.bytesDone += addedBytes;
+        const elapsed = Math.max(0.1, (Date.now() - startedAt) / 1000);
+        transferState.speedBps = Math.round(transferState.bytesDone / elapsed);
+      };
+
+      async function fetchSideManifest(peerId, rootPath) {
+        if (peerId === 'local') {
+          const resolved = resolveSafePath(rootPath);
+          const st = await fsp.stat(resolved);
+          if (!st.isDirectory()) throw new Error(`Folder not found: ${rootPath}`);
+          return await scanDirectoryTree(resolved);
+        }
+
+        const peer = getPeerById(peerId);
+        if (!peer) {
+          const err = new Error('Peer machine not paired');
+          err.statusCode = 404;
+          throw err;
+        }
+
+        const treeRes = await peerFetch(`${peer.url}/api/files/tree?path=${encodeURIComponent(rootPath)}`, {
+          headers: { 'x-gfm-token': peer.token },
+          signal: AbortSignal.timeout(120_000)
+        });
+        if (treeRes.status === 401) {
+          const err = new Error('Remote peer session expired — re-pair needed');
+          err.statusCode = 401;
+          throw err;
+        }
+        if (treeRes.ok) {
+          return await treeRes.json();
+        }
+        if (treeRes.status !== 404) {
+          const errData = await treeRes.json().catch(() => ({}));
+          throw new Error(errData.error || `Could not scan remote folder (${treeRes.status})`);
+        }
+
+        // Fallback for older peers without /api/files/tree
+        const files = [];
+        const dirs = [];
+        const stack = [{ absDir: rootPath, relDir: '' }];
+        while (stack.length > 0) {
+          const { absDir, relDir } = stack.pop();
+          const listRes = await peerFetch(`${peer.url}/api/files?path=${encodeURIComponent(absDir)}`, {
+            headers: { 'x-gfm-token': peer.token }
+          });
+          if (!listRes.ok) continue;
+          const listData = await listRes.json();
+          for (const item of (listData.entries || listData.items || [])) {
+            const relChild = relDir ? `${relDir}/${item.name}` : item.name;
+            if (item.isDirectory || item.type === 'folder' || item.type === 'directory') {
+              dirs.push(relChild);
+              stack.push({ absDir: item.path, relDir: relChild });
+            } else {
+              files.push({ relPath: relChild, size: item.size || 0, mtimeMs: item.modifiedMs || 0 });
+            }
+          }
+        }
+        return { root: rootPath, files, dirs, truncated: false };
+      }
+
+      const [leftManifest, rightManifest] = await Promise.all([
+        fetchSideManifest(leftPeerId, leftPath),
+        fetchSideManifest(rightPeerId, rightPath)
+      ]);
+
+      const leftMap = new Map(leftManifest.files.map((f) => [f.relPath, f]));
+      const rightMap = new Map(rightManifest.files.map((f) => [f.relPath, f]));
+      const MTIME_TOLERANCE_MS = 2000;
+
+      const toRight = [];
+      const toLeft = [];
+      let unchanged = 0;
+
+      for (const [relPath, lf] of leftMap.entries()) {
+        const rf = rightMap.get(relPath);
+        if (!rf) {
+          toRight.push(lf);
+        } else if (lf.mtimeMs > rf.mtimeMs + MTIME_TOLERANCE_MS) {
+          toRight.push(lf);
+        } else if (
+          Math.abs(lf.mtimeMs - rf.mtimeMs) <= MTIME_TOLERANCE_MS &&
+          lf.size !== rf.size &&
+          (direction === 'one-way' || lf.mtimeMs >= rf.mtimeMs)
+        ) {
+          toRight.push(lf);
+        } else if (direction === 'one-way') {
+          unchanged++;
+        }
+      }
+
+      if (direction === 'two-way') {
+        for (const [relPath, rf] of rightMap.entries()) {
+          const lf = leftMap.get(relPath);
+          if (!lf) {
+            toLeft.push(rf);
+          } else if (rf.mtimeMs > lf.mtimeMs + MTIME_TOLERANCE_MS) {
+            toLeft.push(rf);
+          } else if (
+            Math.abs(rf.mtimeMs - lf.mtimeMs) <= MTIME_TOLERANCE_MS &&
+            rf.size !== lf.size &&
+            rf.mtimeMs > lf.mtimeMs
+          ) {
+            toLeft.push(rf);
+          } else if (!toRight.some((x) => x.relPath === relPath)) {
+            unchanged++;
+          }
+        }
+      }
+
+      const leftDirSet = new Set(leftManifest.dirs || []);
+      const rightDirSet = new Set(rightManifest.dirs || []);
+      const dirsToRight = (leftManifest.dirs || []).filter((d) => !rightDirSet.has(d));
+      const dirsToLeft = direction === 'two-way'
+        ? (rightManifest.dirs || []).filter((d) => !leftDirSet.has(d))
+        : [];
+
+      const createdRightDirs = new Set();
+      const createdLeftDirs = new Set();
+
+      async function ensureDir(peerId, rootPath, relDir, createdSet) {
+        if (!relDir || relDir === '.') {
+          return peerId === 'local' ? resolveSafePath(rootPath) : rootPath;
+        }
+        const segments = relDir.split('/').filter(Boolean);
+        if (peerId === 'local') {
+          const full = path.join(resolveSafePath(rootPath), ...segments);
+          if (!createdSet.has(full)) {
+            await fsp.mkdir(full, { recursive: true });
+            createdSet.add(full);
+          }
+          return full;
+        }
+        const peer = getPeerById(peerId);
+        let curr = rootPath;
+        for (const seg of segments) {
+          const nextPath = joinRemotePath(curr, seg);
+          if (!createdSet.has(nextPath)) {
+            await peerFetch(`${peer.url}/api/folder`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-gfm-token': peer.token },
+              body: JSON.stringify({ parentPath: curr, name: seg })
+            }).catch(() => {});
+            createdSet.add(nextPath);
+          }
+          curr = nextPath;
+        }
+        return curr;
+      }
+
+      const skipped = [];
+      let copiedToRight = 0;
+      let copiedToLeft = 0;
+
+      async function copySingleFile(srcPeerId, srcRoot, dstPeerId, dstRoot, fileInfo, createdSet) {
+        const segments = fileInfo.relPath.split('/').filter(Boolean);
+        const fileName = segments[segments.length - 1];
+        const relDir = segments.slice(0, -1).join('/');
+        updateProgress(fileInfo.relPath);
+
+        try {
+          const dstParentDir = await ensureDir(dstPeerId, dstRoot, relDir, createdSet);
+          const mtimeMs = Number.isFinite(fileInfo.mtimeMs) && fileInfo.mtimeMs > 0 ? fileInfo.mtimeMs : 0;
+          const mtimeQs = mtimeMs > 0 ? `&mtime=${Math.round(mtimeMs)}` : '';
+
+          if (srcPeerId === 'local' && dstPeerId === 'local') {
+            const srcFile = path.join(resolveSafePath(srcRoot), ...segments);
+            const dstFile = path.join(dstParentDir, fileName);
+            await fsp.copyFile(srcFile, dstFile);
+            if (mtimeMs > 0) {
+              const dt = new Date(mtimeMs);
+              await fsp.utimes(dstFile, dt, dt).catch(() => {});
+            }
+            transferState.filesDone += 1;
+            updateProgress(fileInfo.relPath, fileInfo.size || 0);
+          } else if (srcPeerId === 'local' && dstPeerId !== 'local') {
+            const dstPeer = getPeerById(dstPeerId);
+            const srcFile = path.join(resolveSafePath(srcRoot), ...segments);
+            const blob = typeof fs.openAsBlob === 'function'
+              ? await fs.openAsBlob(srcFile)
+              : new Blob([await fsp.readFile(srcFile)]);
+            const fd = new FormData();
+            fd.append('files', blob, fileName);
+            const upRes = await fetch(`${dstPeer.url}/api/upload?path=${encodeURIComponent(dstParentDir)}${mtimeQs}`, {
+              method: 'POST',
+              headers: { 'x-gfm-token': dstPeer.token },
+              body: fd
+            });
+            if (!upRes.ok) throw new Error(`Remote upload failed (${upRes.status})`);
+            transferState.filesDone += 1;
+            updateProgress(fileInfo.relPath, fileInfo.size || 0);
+          } else if (srcPeerId !== 'local' && dstPeerId === 'local') {
+            const srcPeer = getPeerById(srcPeerId);
+            let srcRemotePath = srcRoot;
+            for (const s of segments) srcRemotePath = joinRemotePath(srcRemotePath, s);
+            const dlRes = await peerFetch(`${srcPeer.url}/api/download?path=${encodeURIComponent(srcRemotePath)}`, {
+              headers: { 'x-gfm-token': srcPeer.token }
+            });
+            if (!dlRes.ok || !dlRes.body) throw new Error(`Remote download failed (${dlRes.status})`);
+            const dstFile = path.join(dstParentDir, fileName);
+            const meter = new Transform({
+              transform(chunk, _enc, cb) {
+                updateProgress(fileInfo.relPath, chunk.length);
+                cb(null, chunk);
+              }
+            });
+            await pipeline(Readable.fromWeb(dlRes.body), meter, fs.createWriteStream(dstFile));
+            if (mtimeMs > 0) {
+              const dt = new Date(mtimeMs);
+              await fsp.utimes(dstFile, dt, dt).catch(() => {});
+            }
+            transferState.filesDone += 1;
+          } else {
+            // Peer -> Peer via temporary file
+            const srcPeer = getPeerById(srcPeerId);
+            const dstPeer = getPeerById(dstPeerId);
+            let srcRemotePath = srcRoot;
+            for (const s of segments) srcRemotePath = joinRemotePath(srcRemotePath, s);
+            const dlRes = await peerFetch(`${srcPeer.url}/api/download?path=${encodeURIComponent(srcRemotePath)}`, {
+              headers: { 'x-gfm-token': srcPeer.token }
+            });
+            if (!dlRes.ok || !dlRes.body) throw new Error(`Remote download failed (${dlRes.status})`);
+            const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'gfm-sync-'));
+            const tmpFile = path.join(tmpDir, fileName);
+            try {
+              await pipeline(Readable.fromWeb(dlRes.body), fs.createWriteStream(tmpFile));
+              const blob = typeof fs.openAsBlob === 'function'
+                ? await fs.openAsBlob(tmpFile)
+                : new Blob([await fsp.readFile(tmpFile)]);
+              const fd = new FormData();
+              fd.append('files', blob, fileName);
+              const upRes = await fetch(`${dstPeer.url}/api/upload?path=${encodeURIComponent(dstParentDir)}${mtimeQs}`, {
+                method: 'POST',
+                headers: { 'x-gfm-token': dstPeer.token },
+                body: fd
+              });
+              if (!upRes.ok) throw new Error(`Remote upload failed (${upRes.status})`);
+              transferState.filesDone += 1;
+              updateProgress(fileInfo.relPath, fileInfo.size || 0);
+            } finally {
+              await fsp.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+            }
+          }
+          return true;
+        } catch {
+          skipped.push(fileInfo.relPath);
+          transferState.skipped = skipped.length;
+          return false;
+        }
+      }
+
+      for (const dirRel of dirsToRight) {
+        await ensureDir(rightPeerId, rightPath, dirRel, createdRightDirs).catch(() => {});
+      }
+      for (const dirRel of dirsToLeft) {
+        await ensureDir(leftPeerId, leftPath, dirRel, createdLeftDirs).catch(() => {});
+      }
+
+      for (const f of toRight) {
+        if (await copySingleFile(leftPeerId, leftPath, rightPeerId, rightPath, f, createdRightDirs)) {
+          copiedToRight++;
+        }
+      }
+      for (const f of toLeft) {
+        if (await copySingleFile(rightPeerId, rightPath, leftPeerId, leftPath, f, createdLeftDirs)) {
+          copiedToLeft++;
+        }
+      }
+
+      transferState.active = false;
+      clearFolderSizeCache();
+      res.json({
+        status: 'ok',
+        direction,
+        copiedToRight,
+        copiedToLeft,
+        unchanged,
+        skipped: skipped.length,
+        bytes: transferState.bytesDone
+      });
+    } catch (err) {
+      transferState.active = false;
+      transferState.error = err.message;
+      res.status(err.statusCode || 500).json({ error: err.message });
     }
   });
 }

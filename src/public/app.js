@@ -89,7 +89,7 @@ async function init() {
     document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
     const verEl = document.getElementById('footerAppVersion');
     const urlEl = document.getElementById('footerLanUrl');
-    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.2'}`;
+    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.3'}`;
     if (urlEl) urlEl.textContent = state.server.url ? `Wi-Fi: ${state.server.url}` : '';
     const macNetBtn = document.getElementById('btnMacLocalNet');
     if (macNetBtn && state.server.platform === 'darwin') macNetBtn.style.display = 'inline-flex';
@@ -911,8 +911,96 @@ async function transferSelected(mode, explicitPaths = null, overwrite = false) {
   }
 }
 
+function paneMachineLabel(pane) {
+  if (!pane || pane.machineId === 'local') return state.server?.hostname || 'This Computer';
+  return state.peers.find((p) => p.id === pane.machineId)?.hostname || 'Remote Computer';
+}
+
 function syncSelectedToTarget(explicitPaths = null) {
-  transferSelected('copy', explicitPaths, true);
+  if (state.layout === 1) return notify('Switch to 2 or more panes to sync folders', true);
+  const srcPane = getPane(state.activePaneId);
+  const dstPane = getPane(state.targetPaneId);
+  const paths = explicitPaths || Array.from(srcPane.selectedPaths);
+  if (paths.length > 0) {
+    return transferSelected('copy', paths, true);
+  }
+  openSyncFoldersModal();
+}
+
+function openSyncFoldersModal() {
+  const srcPane = getPane(state.activePaneId);
+  const dstPane = getPane(state.targetPaneId);
+  if (!srcPane || !dstPane) return;
+  if (srcPane.source === 'ftp' || dstPane.source === 'ftp') {
+    return notify('Folder sync works between local and paired computers (select specific files for FTP/SFTP)', true);
+  }
+  if (srcPane.machineId === dstPane.machineId && srcPane.path === dstPane.path) {
+    return notify('Both panes are showing the exact same folder', true);
+  }
+  document.getElementById('syncLeftLabel').textContent = `Active Pane ${srcPane.id} (${paneMachineLabel(srcPane)})`;
+  document.getElementById('syncLeftPath').textContent = srcPane.path;
+  document.getElementById('syncRightLabel').textContent = `Target Pane ${dstPane.id} (${paneMachineLabel(dstPane)})`;
+  document.getElementById('syncRightPath').textContent = dstPane.path;
+  document.getElementById('syncModal').classList.add('open');
+}
+
+async function runOpenFolderSync(direction = 'two-way') {
+  closeModal('syncModal');
+  const srcPane = getPane(state.activePaneId);
+  const dstPane = getPane(state.targetPaneId);
+  if (!srcPane || !dstPane) return;
+
+  const box = document.getElementById('transferProgressToast');
+  const statsEl = document.getElementById('transferProgressStats');
+  const fileEl = document.getElementById('transferProgressFile');
+  const fillEl = document.getElementById('transferProgressFill');
+  if (box) box.style.display = 'block';
+  if (statsEl) statsEl.textContent = 'Scanning...';
+  if (fileEl) fileEl.textContent = 'Scanning & comparing folders...';
+  if (fillEl) fillEl.style.width = '18%';
+
+  const pollSync = setInterval(async () => {
+    try {
+      const p = await fetch('/api/transfer/progress').then((r) => r.json());
+      if (p.active) {
+        const speed = p.speedBps > 0 ? ` • ${formatBytes(p.speedBps)}/s` : '';
+        if (statsEl) statsEl.textContent = `${p.filesDone} files • ${formatBytes(p.bytesDone)}${speed}`;
+        if (fileEl) fileEl.textContent = p.currentFile ? `Syncing: ${p.currentFile}` : 'Comparing folders...';
+        if (fillEl) fillEl.style.width = `${Math.min(95, 25 + ((p.filesDone % 14) * 5))}%`;
+      }
+    } catch {}
+  }, 450);
+
+  try {
+    const res = await api('/api/sync/folders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        leftPeerId: srcPane.machineId,
+        leftPath: srcPane.path,
+        rightPeerId: dstPane.machineId,
+        rightPath: dstPane.path,
+        direction
+      })
+    });
+    clearInterval(pollSync);
+    if (fillEl) fillEl.style.width = '100%';
+    if (box) setTimeout(() => { box.style.display = 'none'; }, 1200);
+
+    const skippedNote = res.skipped ? ` (${res.skipped} skipped)` : '';
+    if (res.copiedToRight === 0 && res.copiedToLeft === 0) {
+      notify(`Both folders are already in sync! (${res.unchanged} files checked)`);
+    } else if (direction === 'two-way') {
+      notify(`Synced! ${res.copiedToRight} → Pane ${dstPane.id}, ${res.copiedToLeft} ← Pane ${dstPane.id} (${formatBytes(res.bytes || 0)})${skippedNote}`);
+    } else {
+      notify(`Synced ${res.copiedToRight} updated/missing file(s) → Pane ${dstPane.id} (${formatBytes(res.bytes || 0)})${skippedNote}`);
+    }
+    await Promise.all([loadPaneDirectory(srcPane.id, true), loadPaneDirectory(dstPane.id, true)]);
+  } catch (err) {
+    clearInterval(pollSync);
+    if (box) box.style.display = 'none';
+    notify(err.message, true);
+  }
 }
 
 function promptNewFolder() {

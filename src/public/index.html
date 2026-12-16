@@ -47,7 +47,7 @@
       <div class="action-group">
         <button class="btn btn-xs btn-primary" id="btnCopyTarget" onclick="transferSelected('copy')" title="Copy selected items to Target Pane (F5)">Copy → Target</button>
         <button class="btn btn-xs" id="btnMoveTarget" onclick="transferSelected('move')" title="Move selected items to Target Pane (F6)">Move</button>
-        <button class="btn btn-xs btn-accent" id="btnSyncTarget" onclick="syncSelectedToTarget()" title="Sync selected items to Target Pane">🔄 Sync</button>
+        <button class="btn btn-xs btn-accent" id="btnSyncTarget" onclick="syncSelectedToTarget()" title="Sync selected items, or sync both open folders when nothing is selected">🔄 Sync</button>
         <button class="btn btn-xs" onclick="promptNewFolder()" title="Create new folder in Active Pane (F7)">➕ Folder</button>
         <button class="btn btn-xs" onclick="triggerUpload()" title="Upload files into Active Pane">📤 Upload</button>
         <button class="btn btn-xs" id="btnSelectMode" onclick="toggleSelectMode()" title="Toggle multi-select checkboxes">☑ Select</button>
@@ -381,6 +381,29 @@
       <button class="btn" onclick="closeModal('updateModal')">Later</button>
       <a class="btn" id="btnDownloadUpdateBrowser" href="#" target="_blank" rel="noopener" style="text-decoration:none;">🌐 Download in Browser</a>
       <button class="btn btn-accent" id="btnInstallUpdateNow" onclick="installUpdateNow()">⬇️ Download & Install</button>
+    </div>
+  </div>
+</div>
+
+<!-- Smart Open-Folder Sync Modal -->
+<div id="syncModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+  <div class="modal-card" style="max-width:500px;">
+    <h2 id="syncModalTitle">🔄 Sync Open Folders</h2>
+    <p>Compares both open folders and copies only missing or newer files. Nothing is deleted.</p>
+    <div style="background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:14px; font-size:0.82rem; display:flex; flex-direction:column; gap:8px;">
+      <div>
+        <strong id="syncLeftLabel" style="color:var(--primary);">Active Pane</strong>
+        <div id="syncLeftPath" style="color:var(--text-dim); word-break:break-all; margin-top:2px;"></div>
+      </div>
+      <div style="border-top:1px solid var(--border); padding-top:8px;">
+        <strong id="syncRightLabel" style="color:var(--success);">Target Pane</strong>
+        <div id="syncRightPath" style="color:var(--text-dim); word-break:break-all; margin-top:2px;"></div>
+      </div>
+    </div>
+    <div class="modal-actions" style="flex-wrap:wrap;">
+      <button class="btn" onclick="closeModal('syncModal')">Cancel</button>
+      <button class="btn" onclick="runOpenFolderSync('one-way')">Active → Target Only</button>
+      <button class="btn btn-accent" onclick="runOpenFolderSync('two-way')">🔄 Two-Way Sync (Both)</button>
     </div>
   </div>
 </div>

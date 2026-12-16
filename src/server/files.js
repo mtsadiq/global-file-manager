@@ -87,6 +87,54 @@ async function computeFolderSize(dirPath, forceFresh = false) {
 }
 
 /**
+ * Recursively walks a directory tree and returns normalized relative file/dir entries for smart folder sync.
+ */
+export async function scanDirectoryTree(dirPath, maxEntries = 100_000) {
+  const resolvedRoot = resolveSafePath(dirPath);
+  const files = [];
+  const dirs = [];
+  let truncated = false;
+  let totalCount = 0;
+
+  const stack = [{ absDir: resolvedRoot, relDir: '' }];
+  while (stack.length > 0) {
+    const { absDir, relDir } = stack.pop();
+    let entries;
+    try {
+      entries = await fsp.readdir(absDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (totalCount >= maxEntries) {
+        truncated = true;
+        break;
+      }
+      if (isHiddenSystemEntry(entry.name) || entry.isSymbolicLink()) continue;
+      const absChild = path.join(absDir, entry.name);
+      const relChild = relDir ? `${relDir}/${entry.name}` : entry.name;
+      totalCount++;
+
+      if (entry.isDirectory()) {
+        dirs.push(relChild);
+        stack.push({ absDir: absChild, relDir: relChild });
+      } else {
+        try {
+          const st = await fsp.stat(absChild);
+          files.push({ relPath: relChild, size: st.size, mtimeMs: st.mtimeMs });
+        } catch {
+          // Skip unreadable files
+        }
+      }
+    }
+    if (truncated) break;
+  }
+
+  return { root: resolvedRoot, files, dirs, truncated };
+}
+
+/**
  * Generates a non-colliding destination path if a file/folder already exists.
  */
 function uniqueTargetPath(destDir, baseName) {
@@ -181,6 +229,20 @@ export function registerFileRoutes(app) {
     }
   });
 
+  // 1b. Recursive folder manifest for smart folder sync
+  app.get('/api/files/tree', async (req, res) => {
+    try {
+      const targetPath = resolveSafePath(req.query.path);
+      const st = await fsp.stat(targetPath);
+      if (!st.isDirectory()) {
+        return res.status(400).json({ error: 'Path is not a directory' });
+      }
+      res.json(await scanDirectoryTree(targetPath));
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
   // 2. Background folder size calculation
   app.get('/api/folder-size', async (req, res) => {
     try {
@@ -245,13 +307,18 @@ export function registerFileRoutes(app) {
     }
   });
 
-  // 5. Multi-file streaming upload
-  app.post('/api/upload', upload.array('files'), (req, res) => {
-    const uploaded = (req.files || []).map((f) => ({
-      name: f.filename,
-      path: f.path,
-      size: f.size
-    }));
+  // 5. Multi-file streaming upload (preserves mtime when provided for sync)
+  app.post('/api/upload', upload.array('files'), async (req, res) => {
+    const mtime = Number(req.query.mtime);
+    const hasValidMtime = Number.isFinite(mtime) && mtime > 0;
+    const uploaded = [];
+    for (const f of (req.files || [])) {
+      if (hasValidMtime) {
+        const dt = new Date(mtime);
+        await fsp.utimes(f.path, dt, dt).catch(() => {});
+      }
+      uploaded.push({ name: f.filename, path: f.path, size: f.size });
+    }
     folderSizeCache.clear();
     res.json({ status: 'ok', count: uploaded.length, files: uploaded });
   });
