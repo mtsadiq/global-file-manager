@@ -44,7 +44,7 @@ export async function generateQrDataUrl(url) {
  * Advertises this machine via mDNS AND performs fast unicast /24 subnet discovery
  * so Windows, macOS, and Linux peers find each other even on routers that block multicast mDNS.
  */
-export function startMdns({ port, hostname, version = '1.1.1' }) {
+export function startMdns({ port, hostname, version = '1.1.2' }) {
   const lanIp = getLanIp();
   // Bind 0.0.0.0:5353 with reuseAddr (never pass a specific IP interface, which causes EADDRINUSE on macOS alongside mDNSResponder)
   const bonjour = new Bonjour({ reuseAddr: true }, (err) => {

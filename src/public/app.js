@@ -89,7 +89,7 @@ async function init() {
     document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
     const verEl = document.getElementById('footerAppVersion');
     const urlEl = document.getElementById('footerLanUrl');
-    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.1'}`;
+    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.2'}`;
     if (urlEl) urlEl.textContent = state.server.url ? `Wi-Fi: ${state.server.url}` : '';
     const macNetBtn = document.getElementById('btnMacLocalNet');
     if (macNetBtn && state.server.platform === 'darwin') macNetBtn.style.display = 'inline-flex';
@@ -306,7 +306,14 @@ function updateToolsStorageBanner(data) {
   document.getElementById('cardDriveCount').textContent = `${sum.driveCount} Drives Ready`;
 }
 
-async function loadPaneDirectory(paneId) {
+function clearPaneFolderSizes(machineId) {
+  const keyPrefix = `${machineId}:`;
+  for (const key of Array.from(state.folderSizes.keys())) {
+    if (key.startsWith(keyPrefix)) state.folderSizes.delete(key);
+  }
+}
+
+async function loadPaneDirectory(paneId, forceFreshSizes = false) {
   const pane = state.panes[paneId - 1];
   if (!pane || !pane.path) return;
   try {
@@ -322,22 +329,23 @@ async function loadPaneDirectory(paneId) {
     pane.entries = data.entries || [];
     pane.tabs[pane.activeTabIdx] = data.path;
     pane.selectedPaths.clear();
+    if (forceFreshSizes) clearPaneFolderSizes(pane.machineId);
     renderPanes();
-    if (pane.source !== 'ftp') fetchFolderSizesInBackground(paneId, pane.entries);
+    if (pane.source !== 'ftp') fetchFolderSizesInBackground(paneId, pane.entries, forceFreshSizes);
   } catch (err) {
     notify(`Pane ${paneId}: ${err.message}`, true);
   }
 }
 
-async function fetchFolderSizesInBackground(paneId, entries) {
+async function fetchFolderSizesInBackground(paneId, entries, forceFresh = false) {
   const pane = getPane(paneId);
   const prefix = apiPrefix(pane?.machineId);
-  const dirs = entries.filter(e => e.isDirectory && !e.isProtected).slice(0, 12);
+  const dirs = entries.filter(e => e.isDirectory && !e.isProtected).slice(0, 60);
   for (const dir of dirs) {
     const cacheKey = `${pane?.machineId}:${dir.path}`;
-    if (state.folderSizes.has(cacheKey)) continue;
+    if (!forceFresh && state.folderSizes.has(cacheKey)) continue;
     try {
-      const res = await api(`${prefix}/api/folder-size?path=${encodeURIComponent(dir.path)}`);
+      const res = await api(`${prefix}/api/folder-size?path=${encodeURIComponent(dir.path)}${forceFresh ? '&fresh=1' : ''}`);
       state.folderSizes.set(cacheKey, res);
       const badge = document.querySelector(`[data-fsize="${CSS.escape(cacheKey)}"]`);
       if (badge) badge.textContent = formatBytes(res.totalBytes) + (res.truncated ? '+' : '');
@@ -813,7 +821,7 @@ async function handleEntryDblClick(paneId, entryPath) {
 
 async function refreshAllPanes() {
   state.folderSizes.clear();
-  await Promise.all(state.panes.slice(0, state.layout).map(p => loadPaneDirectory(p.id)));
+  await Promise.all(state.panes.slice(0, state.layout).map(p => loadPaneDirectory(p.id, true)));
   notify('Refreshed all panes');
 }
 
@@ -897,7 +905,7 @@ async function transferSelected(mode, explicitPaths = null, overwrite = false) {
       });
       notify(`${mode === 'move' ? 'Moved' : (overwrite ? 'Synced' : 'Copied')} ${paths.length} item(s) → Pane ${dstPane.id}`);
     }
-    await Promise.all([loadPaneDirectory(srcPane.id), loadPaneDirectory(dstPane.id)]);
+    await Promise.all([loadPaneDirectory(srcPane.id, true), loadPaneDirectory(dstPane.id, true)]);
   } catch (err) {
     notify(err.message, true);
   }
@@ -919,7 +927,7 @@ function promptNewFolder() {
       body: JSON.stringify({ parentPath: pane.path, name: name.trim() })
     });
     notify(`Created folder "${name.trim()}"`);
-    await loadPaneDirectory(pane.id);
+    await loadPaneDirectory(pane.id, true);
   });
 }
 
@@ -936,7 +944,7 @@ function promptRename(paneId, entryPath) {
       body: JSON.stringify({ oldPath: entryPath, newName: newName.trim() })
     });
     notify(`Renamed to "${newName.trim()}"`);
-    await loadPaneDirectory(paneId);
+    await loadPaneDirectory(paneId, true);
   });
 }
 
@@ -967,7 +975,7 @@ function deleteItems(paneId, paths) {
           body: JSON.stringify({ paths })
         });
         notify(`Deleted ${paths.length} item(s)`);
-        await loadPaneDirectory(paneId);
+        await loadPaneDirectory(paneId, true);
       } catch (err) {
         notify(err.message, true);
       }
@@ -1006,7 +1014,7 @@ function uploadFilesToPane(paneId, fileList) {
     bar.classList.remove('active');
     if (xhr.status >= 200 && xhr.status < 300) {
       notify(`Uploaded ${files.length} file(s) to Pane ${paneId}!`);
-      await loadPaneDirectory(paneId);
+      await loadPaneDirectory(paneId, true);
     } else {
       notify('Upload failed', true);
     }

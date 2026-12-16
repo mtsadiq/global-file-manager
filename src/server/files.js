@@ -11,6 +11,10 @@ const folderSizeCache = new Map();
 const CACHE_TTL_MS = 60_000;
 const MAX_WALK_ENTRIES = 25_000;
 
+export function clearFolderSizeCache() {
+  folderSizeCache.clear();
+}
+
 const MIME_MAP = {
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
   '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
@@ -35,9 +39,9 @@ function isLocalRequest(req) {
 /**
  * Computes folder size asynchronously with safety limits against huge OS trees or symlink loops.
  */
-async function computeFolderSize(dirPath) {
+async function computeFolderSize(dirPath, forceFresh = false) {
   const cached = folderSizeCache.get(dirPath);
-  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+  if (!forceFresh && cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return cached.data;
   }
 
@@ -185,7 +189,7 @@ export function registerFileRoutes(app) {
       if (!st.isDirectory()) {
         return res.status(400).json({ error: 'Path is not a directory' });
       }
-      const result = await computeFolderSize(targetPath);
+      const result = await computeFolderSize(targetPath, req.query.fresh === '1');
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err.message });

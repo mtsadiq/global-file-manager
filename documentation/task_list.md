@@ -126,3 +126,10 @@
 - [x] **16.1 Fix macOS `bind EADDRINUSE :5353`:** Bind Bonjour mDNS on `0.0.0.0:5353` with `reuseAddr: true` + socket error callback instead of a specific IP interface so it shares port 5353 cleanly with macOS `mDNSResponder`.
 - [x] **16.2 Port `8080` Foreign Server Guard & `127.0.0.1` Desktop Window:** Open `http://127.0.0.1:<port>` in Electron (preventing IPv6 `localhost` Python server hijacking) and automatically step to dedicated fallback port `18880` (with Firewall + Wi-Fi scanner support) if another dev server is already occupying port `8080`.
 - [x] **16.3 Version Bump (`v1.1.1`) & GitHub Release:** Verified syntax and pushed/tagged `v1.1.1` to GitHub.
+
+---
+
+## Milestone 17: Live Folder Size Auto-Refresh After Transfers (`v1.1.2`)
+- [x] **17.1 Backend Folder Size Cache Reset & Fresh Flag:** Exported `clearFolderSizeCache()` in `files.js`, cleared it after `POST /api/transfer/peer` in `peers.js`, and added `?fresh=1` bypass to `GET /api/folder-size`.
+- [x] **17.2 Frontend Live Size Invalidation & Expanded Folder Limit:** Added `clearPaneFolderSizes(machineId)` and `forceFreshSizes` reloads after Copy/Move/Sync/Upload/Delete/New Folder/Rename, plus expanded folder size calculation from 12 to 60 folders per pane.
+- [x] **17.3 Version Bump (`v1.1.2`) & GitHub Release:** Verified syntax across modified files and pushed/tagged `v1.1.2` to GitHub.

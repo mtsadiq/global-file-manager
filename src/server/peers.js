@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { isProtectedPath, resolveSafePath } from './drives.js';
+import { clearFolderSizeCache } from './files.js';
 import { createSessionToken } from './auth.js';
 import { getLanIp } from './network.js';
 
@@ -486,6 +487,7 @@ export function registerPeerRoutes(app, { getMdnsPeers, scanSubnet, port: localP
       }
 
       transferState.active = false;
+      clearFolderSizeCache();
       res.json({ status: 'ok', count: transferred.length, skipped: skipped.length, bytes: transferState.bytesDone, transferred });
     } catch (err) {
       transferState.active = false;

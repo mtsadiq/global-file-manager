@@ -57,7 +57,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws/live' });
-  let mdns = startMdns({ port, hostname, version: '1.1.1' });
+  let mdns = startMdns({ port, hostname, version: '1.1.2' });
   let lastLanIp = getLanIp();
 
   function getServerInfo() {
@@ -65,7 +65,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
     return {
       status: 'ok',
       app: 'Global File Manager',
-      version: '1.1.1',
+      version: '1.1.2',
       hostname,
       platform: process.platform,
       lanIp,
@@ -148,7 +148,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
       lastLanIp = newIp;
       console.log(`[Network] LAN IP changed: ${oldIp} -> ${newIp}. Refreshing mDNS...`);
       try { mdns.stop(); } catch {}
-      mdns = startMdns({ port, hostname, version: '1.1.1' });
+      mdns = startMdns({ port, hostname, version: '1.1.2' });
       const info = getServerInfo();
       broadcastWs({ type: 'network', data: info });
       if (typeof opts.onNetworkChange === 'function') {
@@ -173,7 +173,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
         if (err.code === 'EADDRINUSE' && candidatePort === 8080 && !process.env.PORT) {
           console.warn('[Server] Port 8080 EADDRINUSE; falling back to 18880.');
           try { mdns.stop(); } catch {}
-          mdns = startMdns({ port: 18880, hostname, version: '1.1.1' });
+          mdns = startMdns({ port: 18880, hostname, version: '1.1.2' });
           tryListen(18880);
         } else {
           reject(err);
