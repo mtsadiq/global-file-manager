@@ -15,6 +15,7 @@ import { registerMonitorRoutes } from './monitor.js';
 import { registerPeerRoutes } from './peers.js';
 import { registerFtpRoutes } from './ftp.js';
 import { registerUpdateRoutes } from './updater.js';
+import { registerWorkspaceRoutes } from './workspace.js';
 import { requireAuth, registerAuthRoutes, getAuthSummary, isAuthenticated } from './auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -57,7 +58,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws/live' });
-  let mdns = startMdns({ port, hostname, version: '1.1.3' });
+  let mdns = startMdns({ port, hostname, version: '1.1.4' });
   let lastLanIp = getLanIp();
 
   function getServerInfo() {
@@ -65,7 +66,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
     return {
       status: 'ok',
       app: 'Global File Manager',
-      version: '1.1.3',
+      version: '1.1.4',
       hostname,
       platform: process.platform,
       lanIp,
@@ -115,6 +116,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
   });
   registerFtpRoutes(app);
   registerUpdateRoutes(app);
+  registerWorkspaceRoutes(app);
 
   app.get('/api/qr', async (_req, res) => {
     try {
@@ -148,7 +150,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
       lastLanIp = newIp;
       console.log(`[Network] LAN IP changed: ${oldIp} -> ${newIp}. Refreshing mDNS...`);
       try { mdns.stop(); } catch {}
-      mdns = startMdns({ port, hostname, version: '1.1.3' });
+      mdns = startMdns({ port, hostname, version: '1.1.4' });
       const info = getServerInfo();
       broadcastWs({ type: 'network', data: info });
       if (typeof opts.onNetworkChange === 'function') {
@@ -173,7 +175,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
         if (err.code === 'EADDRINUSE' && candidatePort === 8080 && !process.env.PORT) {
           console.warn('[Server] Port 8080 EADDRINUSE; falling back to 18880.');
           try { mdns.stop(); } catch {}
-          mdns = startMdns({ port: 18880, hostname, version: '1.1.3' });
+          mdns = startMdns({ port: 18880, hostname, version: '1.1.4' });
           tryListen(18880);
         } else {
           reject(err);

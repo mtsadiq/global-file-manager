@@ -35,6 +35,16 @@ function formatDate(ms) {
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+function formatEta(sec) {
+  if (sec === null || sec === undefined || sec <= 0 || !Number.isFinite(sec)) return '';
+  if (sec < 60) return `~${Math.round(sec)}s left`;
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  if (m < 60) return `~${m}m ${s}s left`;
+  const h = Math.floor(m / 60);
+  return `~${h}h ${m % 60}m left`;
+}
+
 function fileIcon(entry) {
   if (entry.isDirectory) return '📁';
   const ext = (entry.ext || '').toLowerCase();
@@ -78,18 +88,99 @@ async function api(url, options = {}) {
   return data;
 }
 
+let workspaceReady = false;
+let saveWorkspaceTimer = null;
+const WORKSPACE_STORAGE_KEY = 'gfm_workspace_v1';
+
+function resolveMachineHostname(machineId, fallbackName = '') {
+  if (!machineId || machineId === 'local') return state.server?.hostname || fallbackName || '';
+  return state.peers.find((pr) => pr.id === machineId)?.hostname || fallbackName || '';
+}
+
+function buildWorkspaceSnapshot() {
+  return {
+    version: 1,
+    layout: state.layout,
+    activePaneId: state.activePaneId,
+    targetPaneId: state.targetPaneId,
+    panes: state.panes.slice(0, 6).map((p) => {
+      const pending = p.pendingPeerRestore;
+      if (pending) {
+        return {
+          id: p.id,
+          source: 'peer',
+          machineId: pending.machineId,
+          machineHostname: pending.machineHostname || '',
+          path: pending.path,
+          tabs: Array.isArray(pending.tabs) && pending.tabs.length ? [...pending.tabs] : [pending.path],
+          activeTabIdx: pending.activeTabIdx || 0,
+          showTree: Boolean(p.showTree),
+          view: p.view || 'details',
+          sortBy: p.sortBy || 'name',
+          sortAsc: p.sortAsc !== false
+        };
+      }
+      return {
+        id: p.id,
+        source: p.source || 'local',
+        machineId: p.machineId || 'local',
+        machineHostname: resolveMachineHostname(p.machineId, p.machineHostname),
+        path: p.path || '',
+        tabs: Array.isArray(p.tabs) && p.tabs.length ? [...p.tabs] : (p.path ? [p.path] : []),
+        activeTabIdx: p.activeTabIdx || 0,
+        showTree: Boolean(p.showTree),
+        view: p.view || 'details',
+        sortBy: p.sortBy || 'name',
+        sortAsc: p.sortAsc !== false
+      };
+    })
+  };
+}
+
+function persistWorkspaceNow(useBeacon = false) {
+  if (!workspaceReady || !state.panes.length) return;
+  const snap = buildWorkspaceSnapshot();
+  try {
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(snap));
+  } catch {}
+  if (state.auth?.isLocal) {
+    const body = JSON.stringify(snap);
+    if (useBeacon && typeof navigator.sendBeacon === 'function') {
+      try {
+        navigator.sendBeacon('/api/workspace', new Blob([body], { type: 'application/json' }));
+        return;
+      } catch {}
+    }
+    fetch('/api/workspace', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body
+    }).catch(() => {});
+  }
+}
+
+function scheduleSaveWorkspace() {
+  if (!workspaceReady) return;
+  clearTimeout(saveWorkspaceTimer);
+  saveWorkspaceTimer = setTimeout(() => persistWorkspaceNow(false), 250);
+}
+
 // --- Initialization ---
 async function init() {
   setupPinInputs();
   setupKeyboardShortcuts();
   setupGlobalClicks();
+  window.addEventListener('pagehide', () => persistWorkspaceNow(true));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistWorkspaceNow(true);
+  });
 
   try {
     state.server = await api('/api/health');
     document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
     const verEl = document.getElementById('footerAppVersion');
     const urlEl = document.getElementById('footerLanUrl');
-    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.3'}`;
+    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.4'}`;
     if (urlEl) urlEl.textContent = state.server.url ? `Wi-Fi: ${state.server.url}` : '';
     const macNetBtn = document.getElementById('btnMacLocalNet');
     if (macNetBtn && state.server.platform === 'darwin') macNetBtn.style.display = 'inline-flex';
@@ -248,11 +339,97 @@ async function saveFirstRunPin() {
   }
 }
 
+function resolveSavedPeer(savedPane) {
+  const paired = state.peers.filter((pr) => pr.paired);
+  if (savedPane.machineId) {
+    const byId = paired.find((pr) => pr.id === savedPane.machineId);
+    if (byId) return byId;
+  }
+  if (savedPane.machineHostname) {
+    const targetHost = savedPane.machineHostname.toLowerCase();
+    const byHost = paired.find((pr) => pr.hostname && pr.hostname.toLowerCase() === targetHost);
+    if (byHost) return byHost;
+  }
+  return null;
+}
+
+function getParentFallbackCandidates(targetPath) {
+  const candidates = [];
+  if (!targetPath) return candidates;
+  const isWin = /^[a-zA-Z]:/.test(targetPath);
+  const sep = isWin ? '\\' : '/';
+  let curr = targetPath.replace(/[\\/]+$/, '');
+  while (curr) {
+    const idx = Math.max(curr.lastIndexOf('/'), curr.lastIndexOf('\\'));
+    if (idx < 0) break;
+    if (isWin && idx <= 2) {
+      const rootDrive = curr.slice(0, 2) + '\\';
+      if (!candidates.includes(rootDrive)) candidates.push(rootDrive);
+      break;
+    }
+    const parent = idx === 0 ? '/' : curr.slice(0, idx);
+    if (!candidates.includes(parent)) candidates.push(parent);
+    if (parent === '/' || parent === curr) break;
+    curr = parent;
+  }
+  return candidates;
+}
+
+async function loadPaneWithFallback(pane, fallbackMount) {
+  if (!pane) return;
+  if (pane.source === 'peer') {
+    try {
+      let driveData = state.peerCache.get(pane.machineId);
+      if (!driveData) {
+        driveData = await api(`${apiPrefix(pane.machineId)}/api/drives`);
+        state.peerCache.set(pane.machineId, driveData);
+      }
+      const peerFallback = driveData.drives?.[0]?.mount || '/';
+      const loaded = await loadPaneDirectory(pane.id, false, { silent: true, skipSave: true });
+      if (loaded) {
+        pane.pendingPeerRestore = null;
+        return;
+      }
+      // Saved folder on peer no longer exists — fall back to parent or peer root drive
+      for (const candidate of [...getParentFallbackCandidates(pane.path), peerFallback]) {
+        pane.path = candidate;
+        pane.tabs[pane.activeTabIdx] = candidate;
+        if (await loadPaneDirectory(pane.id, false, { silent: true, skipSave: true })) {
+          pane.pendingPeerRestore = null;
+          return;
+        }
+      }
+    } catch {
+      // Peer offline/unreachable on startup: keep pendingPeerRestore so we don't forget it, show local fallback
+    }
+    pane.machineId = 'local';
+    pane.source = 'local';
+    pane.path = fallbackMount;
+    pane.tabs = [fallbackMount];
+    pane.activeTabIdx = 0;
+    await loadPaneDirectory(pane.id, false, { silent: true, skipSave: true });
+    return;
+  }
+
+  if (await loadPaneDirectory(pane.id, false, { silent: true, skipSave: true })) {
+    return;
+  }
+  for (const candidate of [...getParentFallbackCandidates(pane.path), fallbackMount]) {
+    if (!candidate) continue;
+    pane.path = candidate;
+    pane.tabs[pane.activeTabIdx] = candidate;
+    if (await loadPaneDirectory(pane.id, false, { silent: true, skipSave: true })) {
+      return;
+    }
+  }
+}
+
 async function loadDrivesAndInitPanes() {
-  const [data, peerData, ftpData] = await Promise.all([
+  const [data, peerData, ftpData, wsData] = await Promise.all([
     api('/api/drives'),
     api('/api/peers').catch(() => ({ peers: [] })),
-    api('/api/ftp/connections').catch(() => ({ connections: [] }))
+    api('/api/ftp/connections').catch(() => ({ connections: [] })),
+    state.auth?.isLocal ? api('/api/workspace').catch(() => ({ workspace: null })) : Promise.resolve({ workspace: null })
   ]);
   state.drives = data.drives || [];
   state.shortcuts = data.shortcuts || [];
@@ -261,19 +438,48 @@ async function loadDrivesAndInitPanes() {
   state.peerCache.set('local', data);
   updateToolsStorageBanner(data);
 
-  // Create up to 6 pane states
+  let savedWorkspace = wsData?.workspace || null;
+  if (!savedWorkspace) {
+    try {
+      const rawLocal = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+      if (rawLocal) savedWorkspace = JSON.parse(rawLocal);
+    } catch {}
+  }
+
   const firstMount = state.drives[0]?.mount || '';
   const secondMount = state.drives[1]?.mount || firstMount;
 
+  const fallbackForPane = (id) => (
+    id === 1 ? firstMount : (id === 2 ? secondMount : (state.drives[(id - 1) % Math.max(1, state.drives.length)]?.mount || firstMount))
+  );
+
+  if (savedWorkspace && Array.isArray(savedWorkspace.panes) && savedWorkspace.panes.length > 0) {
+    const validLayouts = [1, 2, 4, 6];
+    state.layout = validLayouts.includes(Number(savedWorkspace.layout)) ? Number(savedWorkspace.layout) : 2;
+    state.activePaneId = Math.max(1, Math.min(Number(savedWorkspace.activePaneId) || 1, state.layout));
+    state.targetPaneId = Math.max(1, Math.min(Number(savedWorkspace.targetPaneId) || (state.layout > 1 ? 2 : 1), state.layout));
+    if (state.layout > 1 && state.targetPaneId === state.activePaneId) {
+      state.targetPaneId = state.activePaneId === 1 ? 2 : 1;
+    }
+  } else {
+    state.layout = 2;
+    state.activePaneId = 1;
+    state.targetPaneId = 2;
+  }
+
+  [1, 2, 4, 6].forEach((n) => document.getElementById('btnL' + n)?.classList.toggle('active-btn', n === state.layout));
+
   state.panes = [1, 2, 3, 4, 5, 6].map((id) => {
-    const startPath = id === 1 ? firstMount : (id === 2 ? secondMount : (state.drives[(id - 1) % Math.max(1, state.drives.length)]?.mount || firstMount));
-    return {
+    const fallbackMount = fallbackForPane(id);
+    const saved = savedWorkspace?.panes?.find((sp) => Number(sp.id) === id);
+    const base = {
       id,
       machineId: 'local',
+      machineHostname: state.server?.hostname || '',
       source: 'local',
-      path: startPath,
+      path: fallbackMount,
       parent: null,
-      tabs: [startPath],
+      tabs: [fallbackMount],
       activeTabIdx: 0,
       entries: [],
       selectedPaths: new Set(),
@@ -281,18 +487,64 @@ async function loadDrivesAndInitPanes() {
       view: 'details',
       filter: '',
       sortBy: 'name',
-      sortAsc: true
+      sortAsc: true,
+      pendingPeerRestore: null
     };
+    if (!saved) return base;
+
+    base.view = saved.view === 'grid' ? 'grid' : 'details';
+    base.showTree = isMobile() ? false : Boolean(saved.showTree);
+    base.sortBy = ['name', 'size', 'date'].includes(saved.sortBy) ? saved.sortBy : 'name';
+    base.sortAsc = saved.sortAsc !== false;
+
+    if (saved.source === 'peer') {
+      const peer = resolveSavedPeer(saved);
+      const savedPath = saved.path || '/';
+      const savedTabs = Array.isArray(saved.tabs) && saved.tabs.length ? [...saved.tabs] : [savedPath];
+      const savedTabIdx = Math.max(0, Math.min(Number(saved.activeTabIdx) || 0, savedTabs.length - 1));
+      if (peer) {
+        base.machineId = peer.id;
+        base.machineHostname = peer.hostname;
+        base.source = 'peer';
+        base.path = savedPath;
+        base.tabs = savedTabs;
+        base.activeTabIdx = savedTabIdx;
+        base.pendingPeerRestore = {
+          machineId: peer.id,
+          machineHostname: peer.hostname,
+          path: savedPath,
+          tabs: [...savedTabs],
+          activeTabIdx: savedTabIdx
+        };
+      }
+      return base;
+    }
+
+    if (saved.source === 'local' && saved.path) {
+      const savedTabs = Array.isArray(saved.tabs) && saved.tabs.length ? [...saved.tabs] : [saved.path];
+      const savedTabIdx = Math.max(0, Math.min(Number(saved.activeTabIdx) || 0, savedTabs.length - 1));
+      base.path = saved.path;
+      base.tabs = savedTabs;
+      base.activeTabIdx = savedTabIdx;
+    }
+    return base;
   });
 
-  await Promise.all([loadPaneDirectory(1), loadPaneDirectory(2)]);
+  await Promise.all(
+    state.panes.slice(0, state.layout).map((p) => loadPaneWithFallback(p, fallbackForPane(p.id)))
+  );
   renderPanes();
 
-  // If a paired peer is already online, automatically open it in Pane 2 so Dual-Pane Commander is ready immediately
-  const firstPaired = state.peers.find((p) => p.paired);
-  if (firstPaired && state.panes[0]?.machineId === 'local' && state.panes[1]?.machineId === 'local') {
-    switchPaneMachine(2, firstPaired.id, true).catch(() => {});
+  // On fresh startup with no saved workspace, auto-open first paired peer in Pane 2
+  if (!savedWorkspace) {
+    const firstPaired = state.peers.find((p) => p.paired);
+    if (firstPaired && state.panes[0]?.machineId === 'local' && state.panes[1]?.machineId === 'local') {
+      await switchPaneMachine(2, firstPaired.id, true).catch(() => {});
+    }
   }
+
+  workspaceReady = true;
+  scheduleSaveWorkspace();
 }
 
 function updateToolsStorageBanner(data) {
@@ -313,9 +565,9 @@ function clearPaneFolderSizes(machineId) {
   }
 }
 
-async function loadPaneDirectory(paneId, forceFreshSizes = false) {
+async function loadPaneDirectory(paneId, forceFreshSizes = false, opts = {}) {
   const pane = state.panes[paneId - 1];
-  if (!pane || !pane.path) return;
+  if (!pane || !pane.path) return false;
   try {
     let data;
     if (pane.source === 'ftp') {
@@ -331,9 +583,12 @@ async function loadPaneDirectory(paneId, forceFreshSizes = false) {
     pane.selectedPaths.clear();
     if (forceFreshSizes) clearPaneFolderSizes(pane.machineId);
     renderPanes();
+    if (!opts.skipSave) scheduleSaveWorkspace();
     if (pane.source !== 'ftp') fetchFolderSizesInBackground(paneId, pane.entries, forceFreshSizes);
+    return true;
   } catch (err) {
-    notify(`Pane ${paneId}: ${err.message}`, true);
+    if (!opts.silent) notify(`Pane ${paneId}: ${err.message}`, true);
+    return false;
   }
 }
 
@@ -677,7 +932,10 @@ function setLayout(count) {
   for (let i = 1; i <= count; i++) {
     if (state.panes[i - 1].entries.length === 0) loads.push(loadPaneDirectory(i));
   }
-  Promise.all(loads).then(renderPanes);
+  Promise.all(loads).then(() => {
+    renderPanes();
+    scheduleSaveWorkspace();
+  });
 }
 
 function selectPane(id) {
@@ -685,25 +943,30 @@ function selectPane(id) {
     state.targetPaneId = state.activePaneId;
     state.activePaneId = id;
     renderPanes();
+    scheduleSaveWorkspace();
   }
 }
 
 function navigatePane(paneId, targetPath) {
   selectPane(paneId);
   const pane = getPane(paneId);
+  pane.pendingPeerRestore = null;
   pane.path = targetPath;
   loadPaneDirectory(paneId);
 }
 
 function addPaneTab(paneId) {
   const pane = getPane(paneId);
+  pane.pendingPeerRestore = null;
   pane.tabs.push(pane.path);
   pane.activeTabIdx = pane.tabs.length - 1;
   renderPanes();
+  scheduleSaveWorkspace();
 }
 
 function switchPaneTab(paneId, idx) {
   const pane = getPane(paneId);
+  pane.pendingPeerRestore = null;
   pane.activeTabIdx = idx;
   pane.path = pane.tabs[idx];
   loadPaneDirectory(paneId);
@@ -712,6 +975,7 @@ function switchPaneTab(paneId, idx) {
 function closePaneTab(paneId, idx) {
   const pane = getPane(paneId);
   if (pane.tabs.length <= 1) return;
+  pane.pendingPeerRestore = null;
   pane.tabs.splice(idx, 1);
   pane.activeTabIdx = Math.max(0, Math.min(pane.activeTabIdx, pane.tabs.length - 1));
   pane.path = pane.tabs[pane.activeTabIdx];
@@ -721,11 +985,13 @@ function closePaneTab(paneId, idx) {
 function togglePaneTree(paneId) {
   getPane(paneId).showTree = !getPane(paneId).showTree;
   renderPanes();
+  scheduleSaveWorkspace();
 }
 
 function setPaneView(paneId, view) {
   getPane(paneId).view = view;
   renderPanes();
+  scheduleSaveWorkspace();
 }
 
 function toggleSort(paneId, field) {
@@ -733,6 +999,7 @@ function toggleSort(paneId, field) {
   if (p.sortBy === field) p.sortAsc = !p.sortAsc;
   else { p.sortBy = field; p.sortAsc = true; }
   renderPanes();
+  scheduleSaveWorkspace();
 }
 
 function setPaneFilter(paneId, val) {
@@ -826,6 +1093,113 @@ async function refreshAllPanes() {
 }
 
 // --- Copy, Move, Sync, Delete, New Folder, Rename, Upload ---
+function startTransferProgressMonitor({ title, actionVerb, prefix = '', delayShowMs = 0 }) {
+  const box = document.getElementById('transferProgressToast');
+  const titleEl = document.getElementById('transferProgressTitle');
+  const pctEl = document.getElementById('transferOverallPct');
+  const filesEl = document.getElementById('transferOverallFiles');
+  const bytesEl = document.getElementById('transferOverallBytes');
+  const overallFillEl = document.getElementById('transferOverallFill');
+  const fileEl = document.getElementById('transferProgressFile');
+  const fileStatsEl = document.getElementById('transferCurrentFileStats');
+  const currentFillEl = document.getElementById('transferCurrentFill');
+
+  let shown = false;
+  let stopped = false;
+
+  const reveal = () => {
+    if (stopped || shown || !box) return;
+    shown = true;
+    if (titleEl) titleEl.textContent = title || '📡 Wi-Fi Transfer';
+    if (pctEl) pctEl.textContent = 'Scanning...';
+    if (filesEl) filesEl.textContent = 'Counting files & total size...';
+    if (bytesEl) bytesEl.textContent = '';
+    if (overallFillEl) {
+      overallFillEl.classList.add('indeterminate');
+      overallFillEl.style.width = '45%';
+    }
+    if (fileEl) fileEl.textContent = 'Calculating total size...';
+    if (fileStatsEl) fileStatsEl.textContent = '';
+    if (currentFillEl) currentFillEl.style.width = '0%';
+    box.style.display = 'block';
+  };
+
+  const showTimer = delayShowMs > 0 ? setTimeout(reveal, delayShowMs) : null;
+  if (delayShowMs === 0) reveal();
+
+  const pollTimer = setInterval(async () => {
+    if (stopped) return;
+    try {
+      const p = await fetch(`${prefix}/api/transfer/progress`).then((r) => r.json());
+      if (!p.active) return;
+      if (!shown) reveal();
+
+      if (p.phase === 'scanning') {
+        if (pctEl) pctEl.textContent = 'Scanning...';
+        if (filesEl) filesEl.textContent = 'Counting files & total size...';
+        if (bytesEl) bytesEl.textContent = '';
+        if (overallFillEl) overallFillEl.classList.add('indeterminate');
+        if (fileEl) fileEl.textContent = p.currentFile || 'Preparing...';
+        if (fileStatsEl) fileStatsEl.textContent = '';
+        if (currentFillEl) currentFillEl.style.width = '0%';
+        return;
+      }
+
+      if (overallFillEl) overallFillEl.classList.remove('indeterminate');
+      const pct = typeof p.overallPercent === 'number' ? p.overallPercent : 0;
+      if (pctEl) pctEl.textContent = `${pct}%`;
+      if (overallFillEl) overallFillEl.style.width = `${Math.max(2, pct)}%`;
+
+      const filesDoneStr = (p.filesDone || 0).toLocaleString();
+      const totalFilesStr = (p.totalFiles || 0).toLocaleString();
+      if (filesEl) {
+        filesEl.textContent = p.totalFiles > 0 ? `${filesDoneStr} / ${totalFilesStr} files` : `${filesDoneStr} files`;
+      }
+
+      const bytesText = p.totalBytes > 0
+        ? `${formatBytes(p.bytesDone)} / ${formatBytes(p.totalBytes)}`
+        : formatBytes(p.bytesDone);
+      const speedText = p.speedBps > 0 ? ` • ${formatBytes(p.speedBps)}/s` : '';
+      const etaText = p.etaSec > 0 ? ` • ${formatEta(p.etaSec)}` : '';
+      if (bytesEl) bytesEl.textContent = `${bytesText}${speedText}${etaText}`;
+
+      if (fileEl) fileEl.textContent = p.currentFile ? `${actionVerb}: ${p.currentFile}` : `${actionVerb}...`;
+      if (p.currentFileSize > 0) {
+        const curBytes = Math.min(p.currentFileBytes || 0, p.currentFileSize);
+        const curPct = typeof p.currentFilePercent === 'number' ? p.currentFilePercent : 0;
+        if (fileStatsEl) fileStatsEl.textContent = `${formatBytes(curBytes)} / ${formatBytes(p.currentFileSize)} (${curPct}%)`;
+        if (currentFillEl) currentFillEl.style.width = `${curPct}%`;
+      } else {
+        if (fileStatsEl) fileStatsEl.textContent = '';
+        if (currentFillEl) currentFillEl.style.width = '100%';
+      }
+    } catch {}
+  }, 350);
+
+  return {
+    finish: () => {
+      stopped = true;
+      if (showTimer) clearTimeout(showTimer);
+      clearInterval(pollTimer);
+      if (!shown || !box) return;
+      if (overallFillEl) {
+        overallFillEl.classList.remove('indeterminate');
+        overallFillEl.style.width = '100%';
+      }
+      if (pctEl) pctEl.textContent = '100%';
+      if (currentFillEl) currentFillEl.style.width = '100%';
+      setTimeout(() => { box.style.display = 'none'; }, 1200);
+    },
+    stop: () => {
+      stopped = true;
+      if (showTimer) clearTimeout(showTimer);
+      clearInterval(pollTimer);
+      if (overallFillEl) overallFillEl.classList.remove('indeterminate');
+      if (box) box.style.display = 'none';
+    }
+  };
+}
+
 async function transferSelected(mode, explicitPaths = null, overwrite = false) {
   if (state.layout === 1) return notify('Switch to 2 or more panes to transfer between panes', true);
   const srcPane = getPane(state.activePaneId);
@@ -851,26 +1225,11 @@ async function transferSelected(mode, explicitPaths = null, overwrite = false) {
       });
       notify(`Uploaded ${paths.length} file(s) → FTP/SFTP Pane ${dstPane.id}!`);
     } else if (srcPane.machineId !== dstPane.machineId) {
-      const box = document.getElementById('transferProgressToast');
-      const statsEl = document.getElementById('transferProgressStats');
-      const fileEl = document.getElementById('transferProgressFile');
-      const fillEl = document.getElementById('transferProgressFill');
-      if (box) box.style.display = 'block';
-      if (statsEl) statsEl.textContent = 'Starting...';
-      if (fileEl) fileEl.textContent = `Transferring ${paths.length} item(s)...`;
-      if (fillEl) fillEl.style.width = '20%';
-
-      const pollTransfer = setInterval(async () => {
-        try {
-          const p = await fetch('/api/transfer/progress').then((r) => r.json());
-          if (p.active) {
-            const speed = p.speedBps > 0 ? ` • ${formatBytes(p.speedBps)}/s` : '';
-            if (statsEl) statsEl.textContent = `${p.filesDone} files • ${formatBytes(p.bytesDone)}${speed}`;
-            if (fileEl) fileEl.textContent = p.currentFile ? `Copying: ${p.currentFile}` : 'Copying...';
-            if (fillEl) fillEl.style.width = `${Math.min(95, 25 + ((p.filesDone % 14) * 5))}%`;
-          }
-        } catch {}
-      }, 450);
+      const monitor = startTransferProgressMonitor({
+        title: mode === 'move' ? '📡 Wi-Fi Move' : '📡 Wi-Fi Copy',
+        actionVerb: mode === 'move' ? 'Moving' : 'Copying',
+        delayShowMs: 0
+      });
 
       try {
         const result = await api('/api/transfer/peer', {
@@ -884,26 +1243,35 @@ async function transferSelected(mode, explicitPaths = null, overwrite = false) {
             mode: mode === 'move' ? 'move' : 'copy'
           })
         });
-        clearInterval(pollTransfer);
-        if (fillEl) fillEl.style.width = '100%';
-        if (box) setTimeout(() => { box.style.display = 'none'; }, 1200);
+        monitor.finish();
         const skippedNote = result.skipped ? ` (${result.skipped} skipped)` : '';
         const verb = mode === 'move' ? 'Moved' : 'Transferred';
         notify(`${verb} ${result.count || paths.length} item(s) (${formatBytes(result.bytes || 0)})${skippedNote} → Pane ${dstPane.id}!`);
       } catch (xferErr) {
-        clearInterval(pollTransfer);
-        if (box) box.style.display = 'none';
+        monitor.stop();
         throw xferErr;
       }
     } else {
       const prefix = apiPrefix(srcPane.machineId);
       const endpoint = mode === 'move' ? `${prefix}/api/move` : `${prefix}/api/copy`;
-      await api(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sources: paths, destinationDir: dstPane.path, overwrite })
+      const monitor = startTransferProgressMonitor({
+        title: mode === 'move' ? '📁 Moving Files' : '📁 Copying Files',
+        actionVerb: mode === 'move' ? 'Moving' : 'Copying',
+        prefix,
+        delayShowMs: 200
       });
-      notify(`${mode === 'move' ? 'Moved' : (overwrite ? 'Synced' : 'Copied')} ${paths.length} item(s) → Pane ${dstPane.id}`);
+      try {
+        await api(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sources: paths, destinationDir: dstPane.path, overwrite })
+        });
+        monitor.finish();
+        notify(`${mode === 'move' ? 'Moved' : (overwrite ? 'Synced' : 'Copied')} ${paths.length} item(s) → Pane ${dstPane.id}`);
+      } catch (localErr) {
+        monitor.stop();
+        throw localErr;
+      }
     }
     await Promise.all([loadPaneDirectory(srcPane.id, true), loadPaneDirectory(dstPane.id, true)]);
   } catch (err) {
@@ -950,26 +1318,11 @@ async function runOpenFolderSync(direction = 'two-way') {
   const dstPane = getPane(state.targetPaneId);
   if (!srcPane || !dstPane) return;
 
-  const box = document.getElementById('transferProgressToast');
-  const statsEl = document.getElementById('transferProgressStats');
-  const fileEl = document.getElementById('transferProgressFile');
-  const fillEl = document.getElementById('transferProgressFill');
-  if (box) box.style.display = 'block';
-  if (statsEl) statsEl.textContent = 'Scanning...';
-  if (fileEl) fileEl.textContent = 'Scanning & comparing folders...';
-  if (fillEl) fillEl.style.width = '18%';
-
-  const pollSync = setInterval(async () => {
-    try {
-      const p = await fetch('/api/transfer/progress').then((r) => r.json());
-      if (p.active) {
-        const speed = p.speedBps > 0 ? ` • ${formatBytes(p.speedBps)}/s` : '';
-        if (statsEl) statsEl.textContent = `${p.filesDone} files • ${formatBytes(p.bytesDone)}${speed}`;
-        if (fileEl) fileEl.textContent = p.currentFile ? `Syncing: ${p.currentFile}` : 'Comparing folders...';
-        if (fillEl) fillEl.style.width = `${Math.min(95, 25 + ((p.filesDone % 14) * 5))}%`;
-      }
-    } catch {}
-  }, 450);
+  const monitor = startTransferProgressMonitor({
+    title: direction === 'two-way' ? '🔄 Two-Way Sync' : '🔄 Folder Sync',
+    actionVerb: 'Syncing',
+    delayShowMs: 0
+  });
 
   try {
     const res = await api('/api/sync/folders', {
@@ -983,9 +1336,7 @@ async function runOpenFolderSync(direction = 'two-way') {
         direction
       })
     });
-    clearInterval(pollSync);
-    if (fillEl) fillEl.style.width = '100%';
-    if (box) setTimeout(() => { box.style.display = 'none'; }, 1200);
+    monitor.finish();
 
     const skippedNote = res.skipped ? ` (${res.skipped} skipped)` : '';
     if (res.copiedToRight === 0 && res.copiedToLeft === 0) {
@@ -997,8 +1348,7 @@ async function runOpenFolderSync(direction = 'two-way') {
     }
     await Promise.all([loadPaneDirectory(srcPane.id, true), loadPaneDirectory(dstPane.id, true)]);
   } catch (err) {
-    clearInterval(pollSync);
-    if (box) box.style.display = 'none';
+    monitor.stop();
     notify(err.message, true);
   }
 }
@@ -1859,7 +2209,25 @@ async function refreshPeers(activeScan = false, autoOpenInPane2 = false) {
     if (activeScan) {
       notify(state.peers.length ? `Found ${state.peers.length} computer(s) on Wi-Fi!` : 'No other Global File Manager computers found on this Wi-Fi.');
     }
-    if (autoOpenInPane2 && state.panes[0]?.machineId === 'local' && state.panes[1]?.machineId === 'local') {
+
+    // Try reconnecting any panes whose saved peer was offline at startup
+    for (const p of state.panes.slice(0, state.layout)) {
+      if (!p.pendingPeerRestore) continue;
+      const peer = resolveSavedPeer(p.pendingPeerRestore);
+      if (peer) {
+        const saved = p.pendingPeerRestore;
+        p.machineId = peer.id;
+        p.machineHostname = peer.hostname;
+        p.source = 'peer';
+        p.path = saved.path || '/';
+        p.tabs = Array.isArray(saved.tabs) && saved.tabs.length ? [...saved.tabs] : [p.path];
+        p.activeTabIdx = Math.max(0, Math.min(saved.activeTabIdx || 0, p.tabs.length - 1));
+        await loadPaneWithFallback(p, state.drives[0]?.mount || '');
+        if (!p.pendingPeerRestore) scheduleSaveWorkspace();
+      }
+    }
+
+    if (autoOpenInPane2 && state.panes[0]?.machineId === 'local' && state.panes[1]?.machineId === 'local' && !state.panes[1]?.pendingPeerRestore) {
       const firstPaired = state.peers.find((p) => p.paired);
       if (firstPaired) {
         switchPaneMachine(2, firstPaired.id, true).catch(() => {});
@@ -1931,9 +2299,17 @@ async function pairRemoteMachine() {
 async function unpairPeer(id) {
   await api(`/api/peers/${encodeURIComponent(id)}`, { method: 'DELETE' });
   if (state.toolsMachineId === id) state.toolsMachineId = 'local';
-  state.panes.forEach(p => { if (p.machineId === id) { p.machineId = 'local'; p.source = 'local'; } });
+  state.panes.forEach(p => {
+    if (p.machineId === id) {
+      p.machineId = 'local';
+      p.machineHostname = state.server?.hostname || '';
+      p.source = 'local';
+      p.pendingPeerRestore = null;
+    }
+  });
   await refreshPeers();
   renderPanes();
+  scheduleSaveWorkspace();
   notify('Machine unpaired');
 }
 
@@ -1970,8 +2346,10 @@ async function switchPaneMachine(paneId, machineId, silentFallback = false) {
     return;
   }
   const pane = getPane(paneId);
+  pane.pendingPeerRestore = null;
   if (machineId.startsWith('ftp:')) {
     pane.machineId = machineId.slice(4);
+    pane.machineHostname = '';
     pane.source = 'ftp';
     pane.path = '/';
     pane.tabs = ['/'];
@@ -1980,7 +2358,9 @@ async function switchPaneMachine(paneId, machineId, silentFallback = false) {
   }
   const prevMachineId = pane.machineId;
   const prevSource = pane.source;
+  const prevHostname = pane.machineHostname;
   pane.machineId = machineId;
+  pane.machineHostname = resolveMachineHostname(machineId);
   pane.source = machineId === 'local' ? 'local' : 'peer';
   try {
     let driveData = state.peerCache.get(machineId);
@@ -1995,6 +2375,7 @@ async function switchPaneMachine(paneId, machineId, silentFallback = false) {
     await loadPaneDirectory(paneId);
   } catch (err) {
     pane.machineId = prevMachineId || 'local';
+    pane.machineHostname = prevHostname || '';
     pane.source = prevSource || 'local';
     renderPanes();
     if (!silentFallback) notify(err.message, true);

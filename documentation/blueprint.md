@@ -70,8 +70,9 @@ All `/api/*` endpoints (except `/api/auth/*` and `/api/health`) require a valid 
 | `GET /api/files/tree?path=...` | Recursively walks a folder and returns normalized relative paths, sizes, and mtimes for smart folder sync. |
 | `POST /api/peers/pair` & `POST /api/peers/register-reverse` | Pairs with a remote machine via PIN and automatically reverse-pairs back in a two-way handshake. |
 | `ALL /api/peer-proxy/:id/*` | Transparently proxies file, media, duplicate, vault, clipboard, and system requests to a paired peer. |
-| `GET /api/transfer/progress` | Reports live file count, current file, bytes transferred, and speed during cross-machine Copy/Sync. |
+| `GET /api/transfer/progress` | Reports live overall progress (`overallPercent`, `filesDone`, `totalFiles`, `bytesDone`, `totalBytes`, `speedBps`, `etaSec`) and current-file progress (`currentFile`, `currentFileBytes`, `currentFileSize`, `currentFilePercent`). |
 | `POST /api/sync/folders` | Non-destructive Two-Way or One-Way smart folder sync comparing open panes and preserving `mtime`. |
+| `GET /api/workspace` & `POST /api/workspace` | Persists and restores pane layout (`1`/`2`/`4`/`6`), Active/Target panes, machines, open folder paths, tabs, view mode, tree toggle, and sort order across restarts. |
 | `GET /api/update/check`, `GET /api/update/progress`, `POST /api/update/install` | Checks GitHub Releases, streams installer download progress, and launches OS-native updates. |
 | `POST /api/system/firewall` & `POST /api/system/local-network` | One-click Windows UAC Firewall rule (`8080,18880` TCP + `5353` UDP) and macOS Local Network settings shortcut. |
 | `POST /api/ftp/*` | Connects to and browses/transfers files with remote FTP / SFTP servers (3rd FileZilla-style pane). |
@@ -109,14 +110,14 @@ All `/api/*` endpoints (except `/api/auth/*` and `/api/health`) require a valid 
 
 ---
 
-## 8. Current Production State & Cross-Platform Architecture (`v1.1.3`)
-- **Active Release Version:** `v1.1.3` (synced across `package.json`, `src/server/index.js`, `src/server/network.js`, and `src/public/app.js`).
+## 8. Current Production State & Cross-Platform Architecture (`v1.1.4`)
+- **Active Release Version:** `v1.1.4` (synced across `package.json`, `src/server/index.js`, `src/server/network.js`, and `src/public/app.js`).
 - **Automatic Wi-Fi IP Refresh:** A 3-second background network watcher in `src/server/index.js` detects Wi-Fi/subnet changes and automatically refreshes mDNS, the System Tray / Menu Bar menu, and connected WebSocket UI clients without restarting.
 - **Hybrid Auto-Discovery (mDNS + Unicast Wi-Fi Scan):** `bonjour-service` binds `0.0.0.0:5353` with `reuseAddr: true`, `probe: false`, error handling, and a unique `globalfm-<host>.local` hostname; alongside this, `scanSubnet()` probes the active `/24` Wi-Fi subnet on ports `8080` and `18880` so Windows, macOS, and Linux find each other even on routers that block multicast mDNS.
-- **Persistent Two-Way Pairing:** Active PIN session tokens persist in `~/.global-file-manager/sessions.json` and paired peers persist in `peers.json`. Pairing from one computer automatically reverse-pairs the other (`POST /api/peers/register-reverse`), broadcasts `peers-updated` over WebSocket, auto-updates peer IPs by hostname, and automatically opens the paired peer in Pane 2.
-- **Reliable Large Folder Copy & Smart Open-Folder Sync:**
+- **Persistent Two-Way Pairing & Workspace Restore:** Active PIN session tokens persist in `~/.global-file-manager/sessions.json`, paired peers persist in `peers.json`, and workspace state (layout `1`/`2`/`4`/`6`, Active/Target panes, paired machines matched by ID or hostname, open folders, tabs, view, tree toggle, and sort order) persists in `workspace.json` + `localStorage` so restarts reopen your previous folders automatically. Pairing from one computer automatically reverse-pairs the other (`POST /api/peers/register-reverse`), broadcasts `peers-updated` over WebSocket, auto-updates peer IPs by hostname, and automatically opens the paired peer in Pane 2 when no workspace was saved yet.
+- **Reliable Large Folder Copy, Smart Sync & Dual-Bar Progress (`src/server/transferState.js`):**
   - `res.download` allows dotfiles (`{ dotfiles: 'allow' }`) and `POST /api/folder` supports idempotent `recursive: true` creation (`parentPath` / `path`) so dot-folders like `.git` and `.idea` transfer cleanly.
-  - Cross-machine uploads use zero-RAM disk Blobs (`fs.openAsBlob`) and downloads meter live byte/speed progress into `/api/transfer/progress`.
+  - Pre-transfer sizing (`measureLocalSources` / `measureRemoteSources`) + chunk-metered zero-RAM `uploadFileStream` uploads, metered downloads, and metered local copies report both **Overall Progress** (`overallPercent`, `filesDone / totalFiles`, `bytesDone / totalBytes`, speed, ETA) and **Current File Progress** (`currentFileBytes / currentFileSize`, `currentFilePercent`) via `/api/transfer/progress`.
   - Clicking **🔄 Sync** with no selection opens `#syncModal` to run `POST /api/sync/folders` (Two-Way Sync or One-Way Active → Target), comparing `GET /api/files/tree` manifests, copying only missing or newer files, preserving `mtime` on disk and uploads (`?mtime=`), and blocking drive/system roots.
   - After Copy, Move, Sync, Upload, Delete, Rename, or New Folder, `clearFolderSizeCache()` + `?fresh=1` immediately recalculate accurate folder sizes (up to 60 folders per pane).
 - **OS-Specific Guardrails:**

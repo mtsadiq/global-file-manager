@@ -417,6 +417,86 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .toast.show { display: block; }
 .toast.error { background: var(--error); color: #fff; }
 
+/* Dual-Bar Overall + Current File Transfer Toast */
+.transfer-toast {
+  display: none;
+  position: fixed;
+  right: 18px;
+  bottom: 44px;
+  z-index: 60;
+  width: 390px;
+  max-width: 92vw;
+  background: var(--surface);
+  border: 1px solid var(--primary);
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.48);
+}
+.tp-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.tp-pct {
+  color: var(--primary);
+  font-size: 0.84rem;
+  flex-shrink: 0;
+}
+.tp-sub {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+.tp-file-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--text-dim);
+  margin-top: 9px;
+}
+.tp-file-name {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tp-file-stats {
+  flex-shrink: 0;
+  color: var(--success);
+  font-size: 0.72rem;
+}
+.progress-track-sm {
+  height: 5px;
+  margin-top: 5px;
+}
+.progress-fill-file {
+  height: 100%;
+  width: 0%;
+  background: var(--success);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+@keyframes tpIndeterminate {
+  0% { transform: translateX(-60%); width: 45%; }
+  50% { transform: translateX(65%); width: 55%; }
+  100% { transform: translateX(220%); width: 45%; }
+}
+.progress-fill.indeterminate {
+  width: 45% !important;
+  animation: tpIndeterminate 1.2s ease-in-out infinite;
+}
+
 /* Responsive Rules (ui-reviewer verified) */
 @media (max-width: 1024px) {
   .dashboard-grid { grid-template-columns: repeat(2, 1fr); }

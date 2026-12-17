@@ -2,9 +2,19 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import archiver from 'archiver';
 import multer from 'multer';
 import { isHiddenSystemEntry, isProtectedPath, resolveSafePath } from './drives.js';
+import {
+  beginTransferScanning,
+  beginTransferExecution,
+  startTransferFile,
+  addTransferBytes,
+  completeTransferFile,
+  finishTransfer
+} from './transferState.js';
 
 // Simple in-memory cache for folder sizes (expires after 60s)
 const folderSizeCache = new Map();
@@ -135,6 +145,105 @@ export async function scanDirectoryTree(dirPath, maxEntries = 100_000) {
 }
 
 /**
+ * Counts total non-symlink files and bytes across an array of local source paths.
+ */
+export async function measureLocalSources(rawSources) {
+  let totalFiles = 0;
+  let totalBytes = 0;
+
+  for (const rawSrc of rawSources || []) {
+    let resolved;
+    try {
+      resolved = resolveSafePath(rawSrc);
+    } catch {
+      continue;
+    }
+    let st;
+    try {
+      st = await fsp.lstat(resolved);
+      if (st.isSymbolicLink()) continue;
+    } catch {
+      continue;
+    }
+    if (!st.isDirectory()) {
+      totalFiles += 1;
+      totalBytes += st.size || 0;
+      continue;
+    }
+
+    const stack = [resolved];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      let entries;
+      try {
+        entries = await fsp.readdir(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          stack.push(full);
+        } else {
+          try {
+            const fst = await fsp.stat(full);
+            totalFiles += 1;
+            totalBytes += fst.size || 0;
+          } catch {
+            // Skip unreadable file
+          }
+        }
+      }
+    }
+  }
+
+  return { totalFiles, totalBytes };
+}
+
+async function copyLocalPathWithProgress(src, dest, overwrite = false) {
+  const srcResolved = path.resolve(src);
+  const destResolved = path.resolve(dest);
+  if (destResolved === srcResolved || destResolved.startsWith(srcResolved + path.sep)) {
+    throw new Error('Cannot copy a folder into itself');
+  }
+
+  const st = await fsp.lstat(srcResolved);
+  if (st.isSymbolicLink()) return;
+
+  if (st.isDirectory()) {
+    await fsp.mkdir(destResolved, { recursive: true });
+    const entries = await fsp.readdir(srcResolved, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      await copyLocalPathWithProgress(
+        path.join(srcResolved, entry.name),
+        path.join(destResolved, entry.name),
+        overwrite
+      );
+    }
+    return;
+  }
+
+  if (!overwrite && fs.existsSync(destResolved)) {
+    return;
+  }
+
+  const fileName = path.basename(srcResolved);
+  const fileSize = st.size || 0;
+  startTransferFile(fileName, fileSize);
+  const meter = new Transform({
+    transform(chunk, _enc, cb) {
+      addTransferBytes(chunk.length, fileName);
+      cb(null, chunk);
+    }
+  });
+  await pipeline(fs.createReadStream(srcResolved), meter, fs.createWriteStream(destResolved));
+  await fsp.utimes(destResolved, st.atime, st.mtime).catch(() => {});
+  completeTransferFile(fileSize);
+}
+
+/**
  * Generates a non-colliding destination path if a file/folder already exists.
  */
 function uniqueTargetPath(destDir, baseName) {
@@ -229,13 +338,19 @@ export function registerFileRoutes(app) {
     }
   });
 
-  // 1b. Recursive folder manifest for smart folder sync
+  // 1b. Recursive folder manifest (or single-file metadata) for smart sync and progress sizing
   app.get('/api/files/tree', async (req, res) => {
     try {
       const targetPath = resolveSafePath(req.query.path);
       const st = await fsp.stat(targetPath);
       if (!st.isDirectory()) {
-        return res.status(400).json({ error: 'Path is not a directory' });
+        return res.json({
+          root: targetPath,
+          isFile: true,
+          files: [{ relPath: path.basename(targetPath), size: st.size, mtimeMs: st.mtimeMs }],
+          dirs: [],
+          truncated: false
+        });
       }
       res.json(await scanDirectoryTree(targetPath));
     } catch (err) {
@@ -384,7 +499,7 @@ export function registerFileRoutes(app) {
     }
   });
 
-  // 9. Native SSD-speed Local Copy (files & folders)
+  // 9. Native Local Copy with metered overall + per-file progress
   app.post('/api/copy', async (req, res) => {
     try {
       const { sources, destinationDir, overwrite = false } = req.body || {};
@@ -394,23 +509,30 @@ export function registerFileRoutes(app) {
       const destDir = resolveSafePath(destinationDir);
       const copied = [];
 
+      beginTransferScanning('copy', 'Calculating total size...');
+      const { totalFiles, totalBytes } = await measureLocalSources(sources);
+      beginTransferExecution(totalFiles, totalBytes);
+
       for (const rawSrc of sources) {
         const src = resolveSafePath(rawSrc);
         const dest = overwrite
           ? path.join(destDir, path.basename(src))
           : uniqueTargetPath(destDir, path.basename(src));
-        await fsp.cp(src, dest, { recursive: true, force: overwrite });
+        await copyLocalPathWithProgress(src, dest, overwrite);
         copied.push({ from: src, to: dest });
       }
+      finishTransfer();
       folderSizeCache.clear();
       res.json({ status: 'ok', copied });
     } catch (err) {
+      finishTransfer(err.message);
       res.status(400).json({ error: err.message });
     }
   });
 
-  // 10. Native SSD-speed Local Move (same drive instant rename, cross-drive copy + delete)
+  // 10. Native SSD-speed Local Move (same drive instant rename, cross-drive metered copy + delete)
   app.post('/api/move', async (req, res) => {
+    let tracked = false;
     try {
       const { sources, destinationDir, overwrite = false } = req.body || {};
       if (!Array.isArray(sources) || sources.length === 0) {
@@ -418,6 +540,7 @@ export function registerFileRoutes(app) {
       }
       const destDir = resolveSafePath(destinationDir);
       const moved = [];
+      const exdevItems = [];
 
       for (const rawSrc of sources) {
         const src = resolveSafePath(rawSrc);
@@ -429,20 +552,34 @@ export function registerFileRoutes(app) {
           : uniqueTargetPath(destDir, path.basename(src));
         try {
           await fsp.rename(src, dest);
+          moved.push({ from: src, to: dest });
         } catch (renameErr) {
           // Cross-device move (EXDEV), e.g., C:\ to D:\
           if (renameErr.code === 'EXDEV') {
-            await fsp.cp(src, dest, { recursive: true, force: overwrite });
-            await fsp.rm(src, { recursive: true, force: true });
+            exdevItems.push({ src, dest });
           } else {
             throw renameErr;
           }
         }
-        moved.push({ from: src, to: dest });
       }
+
+      if (exdevItems.length > 0) {
+        tracked = true;
+        beginTransferScanning('move', 'Calculating total size...');
+        const { totalFiles, totalBytes } = await measureLocalSources(exdevItems.map((x) => x.src));
+        beginTransferExecution(totalFiles, totalBytes);
+        for (const { src, dest } of exdevItems) {
+          await copyLocalPathWithProgress(src, dest, overwrite);
+          await fsp.rm(src, { recursive: true, force: true });
+          moved.push({ from: src, to: dest });
+        }
+        finishTransfer();
+      }
+
       folderSizeCache.clear();
       res.json({ status: 'ok', moved });
     } catch (err) {
+      if (tracked) finishTransfer(err.message);
       res.status(400).json({ error: err.message });
     }
   });

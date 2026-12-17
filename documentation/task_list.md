@@ -141,3 +141,11 @@
 - [x] **18.2 Smart Open-Folder Sync Endpoint:** Added `POST /api/sync/folders` in `peers.js` comparing both open panes (supporting Two-Way Sync and One-Way Active → Target, dot-folders, root-path protection, and older-peer fallback).
 - [x] **18.3 Sync Open Folders Modal & UI Flow:** Clicking **🔄 Sync** with no selection opens `#syncModal` showing both open folders so users can sync them in one click with live progress.
 - [x] **18.4 Live Two-Server Verification & GitHub Release (`v1.1.3`):** Verified syntax and live two-way sync + repeat-sync idempotency + root guard; tagged and pushed `v1.1.3`.
+
+---
+
+## Milestone 19: Overall Transfer & Sync Progress + Persistent Workspace Restore (`v1.1.4`)
+- [x] **19.1 Shared Transfer Progress Tracker & Metered Streaming Backend:** Create `src/server/transferState.js`, add pre-transfer total file/byte measurement, chunk-metered multipart uploads and local copies, single-file `/api/files/tree` support, and overall + per-file progress snapshots in `/api/transfer/progress`.
+- [x] **19.2 Dual-Bar Overall & Current-File Progress UI:** Upgrade `#transferProgressToast` in `index.html`, `styles.css`, and `app.js` with Overall Progress (percentage, files done/total, bytes done/total, speed, ETA) and Current File Progress across Sync, Cross-Machine Copy/Move, and Local Copy/Move.
+- [x] **19.3 Persistent Workspace Layout & Open-Folder Restore Across Restarts:** Add `src/server/workspace.js` (`/api/workspace`) + `localStorage` persistence so pane layout (`1`/`2`/`4`/`6`), Active/Target panes, machines (matched by ID or hostname), open folders, tabs, view, tree toggle, and sort restore automatically on restart.
+- [x] **19.4 Documentation Update, End-to-End Verification & GitHub Release (`v1.1.4`):** Update `blueprint.md` and `layout.md`, bump version to `1.1.4`, run automated syntax + two-server end-to-end tests, and push/tag `v1.1.4` on GitHub.
