@@ -106,3 +106,14 @@ Clicking the **Global File Manager** icon in the Windows/Linux System Tray or ma
 ## 5. UI/UX Quality & Final Review Checkpoint
 - **Step 1 (Mockup First):** Before building the production frontend, we will create a standalone HTML visual mockup of the Dashboard, File Browser, PIN Screen, and Desktop Tray Popover for user approval.
 - **Step 2 (`ui-reviewer.md` Final Audit):** Once the user confirms the UI is fixed/final and the production UI files have been created, the assistant **must ask the user** whether they would like to consult `ui-reviewer.md` (run the `ui-reviewer` audit for spacing, mobile/desktop responsiveness, Core Web Vitals / CLS stability, and WCAG AA accessibility) before locking the UI. The audit runs only when the user approves.
+
+---
+
+## 6. Production UI Refinements (`v1.0.4`–`v1.1.3`)
+- **Sticky Bottom Status Bar (`#appFooter`):** Pinned at the bottom of both Workspace and Tools (8 Cards) views displaying `Global File Manager • v1.1.3` on the left and the live Wi-Fi URL (`Wi-Fi: http://<ip>:<port>`) on the right.
+- **Topbar Update Controls:** Includes a permanent **🔄 Updates** button next to `🔐 PIN & QR`, plus the contextual `⬆️ Update vX.Y.Z` badge when a newer GitHub release is detected.
+- **In-App Auto-Update Modal (`#updateModal`):** Features a live gradient download progress bar (`%`, MB downloaded, and download speed) alongside **🌐 Download in Browser** and **⬇️ Download & Install** buttons.
+- **Floating Wi-Fi Transfer / Sync Progress Toast (`#transferProgressToast`):** Appears in the bottom-right corner during cross-machine Copy, Move, and Sync operations, showing files completed, MB transferred, speed, and the current file path.
+- **Smart Open-Folder Sync Modal (`#syncModal`):** Triggered when clicking **🔄 Sync** with nothing selected, displaying Active Pane and Target Pane folder paths with **Active → Target Only** and **🔄 Two-Way Sync (Both)** actions.
+- **Online Machines & Peer Pairing Modal (`#machinesModal`):** Includes **🔄 Scan Wi-Fi** (active `/24` subnet discovery) and a macOS-only **🛡️ Allow Local Network** button (`x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork`).
+- **Full Remote Parity & Live Folder Sizes:** Automatically opens the first paired peer in Pane 2 on startup/pairing, routes all remote pane actions (`+ Folder`, `Rename`, `Delete`, `Upload`, `Download`, `ZIP`, `Lightbox`) and Tools (8 Cards) through the peer proxy, and refreshes background folder sizes (up to 60 folders per pane) immediately after transfers.

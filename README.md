@@ -4,9 +4,10 @@ Open-source, cross-platform **Multi-Pane File Manager** for **Windows**, **macOS
 
 ## Key Features
 - **Multi-Pane Workspace (1, 2, 4, or 6 Panes):** Dual-Pane by default with per-pane Drive Bars, Folder Tabs, Collapsible Folder Tree, Details View (with live background Folder Sizes), Grid View, and Right-Click Sync/Copy/Move menus.
-- **PC ↔ Mac Peer-to-Peer Mode:** Auto-discover and pair Windows, macOS, and Linux computers on the same Wi-Fi to browse and transfer files side-by-side.
-- **8 Built-In Tools:** Drives & Volumes, Image Gallery + Lightbox, Video Streaming, Audio Player, Smart SHA-256 Duplicate Cleaner, Cross-OS App/Installer Vault, Real-Time Two-Way Universal Clipboard, and Live System Monitor.
-- **Smart 4-Digit PIN Security & QR Connect:** First-run PIN picker, localhost bypass, one-click PIN toggle/regenerate, and instant QR code for phones & tablets.
+- **PC ↔ Mac ↔ Linux Peer-to-Peer Mode & Smart Two-Way Sync:** Auto-discover peers via mDNS + Wi-Fi subnet scanner, pair once with automatic two-way handshake, copy entire project folders (including `.git`/`.idea`), or click **Sync** with both folders open for non-destructive Two-Way or One-Way sync.
+- **Optional 3rd FTP / SFTP Pane:** Connect to FTP, FTPS, or SFTP servers side-by-side inside any pane.
+- **8 Built-In Tools:** Drives & Volumes, Image Gallery + Lightbox, Video Streaming, Audio Player, Smart SHA-256 Duplicate Cleaner, Cross-OS App/Installer Vault, Real-Time Two-Way Universal Clipboard, and Live System Monitor (works across local and paired machines).
+- **Smart 4-Digit PIN Security, QR Connect & Auto-Updater:** First-run PIN picker, localhost bypass, instant QR code for phones & tablets, and built-in GitHub auto-updater with live download progress (`v1.1.3`).
 - **Standalone Desktop App:** Silent System Tray (Windows/Linux) & Menu Bar (macOS) background host.
 
 ## Download Installers

@@ -67,6 +67,13 @@ All `/api/*` endpoints (except `/api/auth/*` and `/api/health`) require a valid 
 | `GET /api/folder-size?path=...` | Calculates and caches folder sizes asynchronously in the background for Details View. |
 | `GET /api/peers` | Lists other Global File Manager computers discovered on the same Wi-Fi for Dual-Pane Commander mode. |
 | `POST /api/transfer/peer` | Streams files or syncs folders directly between two discovered computers on the LAN. |
+| `GET /api/files/tree?path=...` | Recursively walks a folder and returns normalized relative paths, sizes, and mtimes for smart folder sync. |
+| `POST /api/peers/pair` & `POST /api/peers/register-reverse` | Pairs with a remote machine via PIN and automatically reverse-pairs back in a two-way handshake. |
+| `ALL /api/peer-proxy/:id/*` | Transparently proxies file, media, duplicate, vault, clipboard, and system requests to a paired peer. |
+| `GET /api/transfer/progress` | Reports live file count, current file, bytes transferred, and speed during cross-machine Copy/Sync. |
+| `POST /api/sync/folders` | Non-destructive Two-Way or One-Way smart folder sync comparing open panes and preserving `mtime`. |
+| `GET /api/update/check`, `GET /api/update/progress`, `POST /api/update/install` | Checks GitHub Releases, streams installer download progress, and launches OS-native updates. |
+| `POST /api/system/firewall` & `POST /api/system/local-network` | One-click Windows UAC Firewall rule (`8080,18880` TCP + `5353` UDP) and macOS Local Network settings shortcut. |
 | `POST /api/ftp/*` | Connects to and browses/transfers files with remote FTP / SFTP servers (3rd FileZilla-style pane). |
 | `GET /api/download?path=...` | Streams a single file download with proper `Content-Disposition` headers. |
 | `POST /api/download-zip` | Streams multiple selected files/folders as a single on-the-fly `.zip` archive. |
@@ -99,3 +106,20 @@ All `/api/*` endpoints (except `/api/auth/*` and `/api/health`) require a valid 
   - **Linux / Chromebook (`ubuntu-latest`):** Packages **`.AppImage`** and **`.deb`** builds.
 - **First-Run PIN Setup:** On first launch on any host PC/Mac, a welcome modal prompts the user to pick their own 4-digit PIN (or disable PIN protection).
 - **Built-in Auto-Updater (`src/server/updater.js`):** Checks GitHub Releases (`/api/update/check`) on startup and manually via **🔄 Check Updates**, detects the matching OS/architecture installer, and downloads/launches it in one click (`/api/update/install`).
+
+---
+
+## 8. Current Production State & Cross-Platform Architecture (`v1.1.3`)
+- **Active Release Version:** `v1.1.3` (synced across `package.json`, `src/server/index.js`, `src/server/network.js`, and `src/public/app.js`).
+- **Automatic Wi-Fi IP Refresh:** A 3-second background network watcher in `src/server/index.js` detects Wi-Fi/subnet changes and automatically refreshes mDNS, the System Tray / Menu Bar menu, and connected WebSocket UI clients without restarting.
+- **Hybrid Auto-Discovery (mDNS + Unicast Wi-Fi Scan):** `bonjour-service` binds `0.0.0.0:5353` with `reuseAddr: true`, `probe: false`, error handling, and a unique `globalfm-<host>.local` hostname; alongside this, `scanSubnet()` probes the active `/24` Wi-Fi subnet on ports `8080` and `18880` so Windows, macOS, and Linux find each other even on routers that block multicast mDNS.
+- **Persistent Two-Way Pairing:** Active PIN session tokens persist in `~/.global-file-manager/sessions.json` and paired peers persist in `peers.json`. Pairing from one computer automatically reverse-pairs the other (`POST /api/peers/register-reverse`), broadcasts `peers-updated` over WebSocket, auto-updates peer IPs by hostname, and automatically opens the paired peer in Pane 2.
+- **Reliable Large Folder Copy & Smart Open-Folder Sync:**
+  - `res.download` allows dotfiles (`{ dotfiles: 'allow' }`) and `POST /api/folder` supports idempotent `recursive: true` creation (`parentPath` / `path`) so dot-folders like `.git` and `.idea` transfer cleanly.
+  - Cross-machine uploads use zero-RAM disk Blobs (`fs.openAsBlob`) and downloads meter live byte/speed progress into `/api/transfer/progress`.
+  - Clicking **🔄 Sync** with no selection opens `#syncModal` to run `POST /api/sync/folders` (Two-Way Sync or One-Way Active → Target), comparing `GET /api/files/tree` manifests, copying only missing or newer files, preserving `mtime` on disk and uploads (`?mtime=`), and blocking drive/system roots.
+  - After Copy, Move, Sync, Upload, Delete, Rename, or New Folder, `clearFolderSizeCache()` + `?fresh=1` immediately recalculate accurate folder sizes (up to 60 folders per pane).
+- **OS-Specific Guardrails:**
+  - **macOS (Sequoia+):** `scripts/afterPack.cjs` stamps a unique Mach-O `LC_UUID` per build/arch and ad-hoc signs with `scripts/entitlements.mac.plist` (`network.client`, `network.server`); `package.json` includes `NSLocalNetworkUsageDescription` and `NSBonjourServices: ["_globalfm._tcp"]`; `peers.js` routes through Electron `net.fetch`; and `updater.js` auto-mounts `.dmg`, runs `ditto` + `xattr -cr` to `/Applications`, and relaunches.
+  - **Windows:** NSIS installer (`scripts/installer.nsh`) and in-app UAC button (`src/server/monitor.js`) allow both **Private and Public** Wi-Fi profiles on TCP `8080,18880` and UDP `5353`. Electron opens `http://127.0.0.1:<port>` and automatically falls back to dedicated port `18880` if another server occupies `8080`.
+  - **Linux / Chromebook:** Filters virtual interfaces (`br-`, `virbr`, `veth`, `tun`, `tap`, `wg`) and displays clean `/media/*` and `/mnt/*` mount labels.
