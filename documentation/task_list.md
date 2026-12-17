@@ -149,3 +149,12 @@
 - [x] **19.2 Dual-Bar Overall & Current-File Progress UI:** Upgrade `#transferProgressToast` in `index.html`, `styles.css`, and `app.js` with Overall Progress (percentage, files done/total, bytes done/total, speed, ETA) and Current File Progress across Sync, Cross-Machine Copy/Move, and Local Copy/Move.
 - [x] **19.3 Persistent Workspace Layout & Open-Folder Restore Across Restarts:** Add `src/server/workspace.js` (`/api/workspace`) + `localStorage` persistence so pane layout (`1`/`2`/`4`/`6`), Active/Target panes, machines (matched by ID or hostname), open folders, tabs, view, tree toggle, and sort restore automatically on restart.
 - [x] **19.4 Documentation Update, End-to-End Verification & GitHub Release (`v1.1.4`):** Update `blueprint.md` and `layout.md`, bump version to `1.1.4`, run automated syntax + two-server end-to-end tests, and push/tag `v1.1.4` on GitHub.
+
+---
+
+## Milestone 20: Live Mirrored Transfer Progress Across Connected Computers & UI Audit (`v1.1.5`)
+- [x] **20.1 Shared Local & Remote Transfer Progress State + WebSocket Broadcast:** Upgrade `src/server/transferState.js` with transfer metadata (`transferId`, `direction`, `sourceLabel`, `targetLabel`, `initiatorHost`), throttled WebSocket broadcasts (`transfer-progress`), remote mirrored progress state, and stale-transfer watchdog cleanup; wire into `src/server/index.js`.
+- [x] **20.2 Peer-to-Peer Progress Mirroring & Auto-Refresh on Completion:** Add `POST /api/transfer/remote-progress` and `attachRemoteProgressMirror` in `src/server/peers.js` so involved paired computers mirror live progress during Copy, Move, and Sync and clear folder size caches on completion.
+- [x] **20.3 Unified Live Progress UI, Machine Names & Active Transfer Badge:** Update `src/public/app.js` and `src/public/styles.css` to render WebSocket mirrored progress with clear machine direction titles, emerald remote border accent, auto-refresh on remote completion, and `📡 Transferring` badge in `#machinesModal`.
+- [x] **20.4 UI/UX Audit via `ui-reviewer` & Polish Fixes:** Consult `ui-reviewer` on `index.html`, `styles.css`, and `app.js`, apply recommended accessibility/responsive/layout fixes, and verify syntax.
+- [x] **20.5 Documentation Update, Two-Server Verification & GitHub Release (`v1.1.5`):** Update `blueprint.md` and `layout.md`, bump version to `1.1.5`, run two-server WebSocket + stale-watchdog verification tests, and push/tag `v1.1.5` on GitHub.

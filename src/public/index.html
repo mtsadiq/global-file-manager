@@ -68,7 +68,7 @@
     </div>
 
     <input type="file" id="hiddenUploadInput" multiple style="display:none;">
-    <div class="mobile-pane-bar" id="mobilePaneBar" aria-label="Switch active pane on mobile"></div>
+    <div class="mobile-pane-bar" id="mobilePaneBar" role="group" aria-label="Switch active pane on mobile"></div>
     <div id="panesGrid" class="panes-grid layout-2"></div>
   </section>
 
@@ -324,20 +324,20 @@
     <p>Select which computer the <strong>Tools (8 Cards)</strong> view controls, or pair another PC / MacBook on your Wi-Fi to browse side-by-side.</p>
     <div id="machinesList" style="display:flex; flex-direction:column; gap:6px; margin-bottom:14px;"></div>
 
-    <div style="background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:14px;">
+    <form style="background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:14px;" onsubmit="event.preventDefault(); pairRemoteMachine();">
       <strong style="font-size:0.82rem; display:block; margin-bottom:8px;">➕ Pair a MacBook / PC by IP & PIN</strong>
       <div style="display:flex; gap:6px; flex-wrap:wrap;">
         <input id="pairIpInput" class="modal-input" style="flex:2; min-width:140px; margin:0;" aria-label="Remote computer IP address" placeholder="IP e.g. 192.168.18.243">
         <input id="pairPortInput" class="modal-input" style="width:76px; margin:0;" value="8080" aria-label="Remote computer port" placeholder="Port">
-        <input id="pairPinInput" class="modal-input" style="width:84px; margin:0;" maxlength="4" aria-label="Remote computer 4-digit PIN" placeholder="PIN">
-        <button class="btn btn-primary" onclick="pairRemoteMachine()">Pair</button>
+        <input id="pairPinInput" class="modal-input" style="width:84px; margin:0;" maxlength="4" inputmode="numeric" aria-label="Remote computer 4-digit PIN" placeholder="PIN">
+        <button type="submit" class="btn btn-primary">Pair</button>
       </div>
-    </div>
+    </form>
 
     <div class="modal-actions">
-      <button class="btn" id="btnMacLocalNet" style="display:none;" onclick="openMacLocalNetworkSettings()" title="Open macOS Privacy & Security → Local Network">🛡️ Allow Local Network</button>
-      <button class="btn" onclick="refreshPeers(true)">🔄 Scan Wi-Fi</button>
-      <button class="btn btn-primary" onclick="closeModal('machinesModal')">Done</button>
+      <button type="button" class="btn" id="btnMacLocalNet" style="display:none;" onclick="openMacLocalNetworkSettings()" title="Open macOS Privacy & Security → Local Network">🛡️ Allow Local Network</button>
+      <button type="button" class="btn" onclick="refreshPeers(true)">🔄 Scan Wi-Fi</button>
+      <button type="button" class="btn btn-primary" onclick="closeModal('machinesModal')">Done</button>
     </div>
   </div>
 </div>
@@ -347,24 +347,26 @@
   <div class="modal-card" style="max-width:440px;">
     <h2 id="ftpModalTitle">🌐 Connect FTP / SFTP Server</h2>
     <p>Open any FTP, FTPS, or SFTP server inside any pane (just like FileZilla) for direct PC ↔ Mac ↔ FTP transfers.</p>
-    <div style="display:flex; gap:8px; margin-bottom:10px;">
-      <select id="ftpProto" class="modal-input" style="width:110px; margin:0;" aria-label="FTP or SFTP protocol" onchange="document.getElementById('ftpPort').value = this.value === 'sftp' ? '22' : '21'">
-        <option value="sftp">SFTP</option>
-        <option value="ftp">FTP</option>
-        <option value="ftps">FTPS</option>
-      </select>
-      <input id="ftpHost" class="modal-input" style="flex:1; margin:0;" aria-label="FTP or SFTP host address" placeholder="Host (e.g. ftp.example.com)">
-      <input id="ftpPort" class="modal-input" style="width:74px; margin:0;" value="22" aria-label="FTP or SFTP port" placeholder="Port">
-    </div>
-    <div style="display:flex; gap:8px; margin-bottom:10px;">
-      <input id="ftpUser" class="modal-input" style="flex:1; margin:0;" aria-label="FTP or SFTP username" placeholder="Username">
-      <input id="ftpPass" type="password" class="modal-input" style="flex:1; margin:0;" aria-label="FTP or SFTP password" placeholder="Password">
-    </div>
-    <input id="ftpName" class="modal-input" aria-label="Friendly server label" placeholder="Friendly Label (optional, e.g. Web Hosting)">
-    <div class="modal-actions">
-      <button class="btn" onclick="closeModal('ftpModal')">Cancel</button>
-      <button class="btn btn-accent" onclick="connectFtpServer()">Connect & Open Pane</button>
-    </div>
+    <form onsubmit="event.preventDefault(); connectFtpServer();">
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <select id="ftpProto" class="modal-input" style="width:110px; margin:0;" aria-label="FTP or SFTP protocol" onchange="document.getElementById('ftpPort').value = this.value === 'sftp' ? '22' : '21'">
+          <option value="sftp">SFTP</option>
+          <option value="ftp">FTP</option>
+          <option value="ftps">FTPS</option>
+        </select>
+        <input id="ftpHost" class="modal-input" style="flex:1; margin:0;" aria-label="FTP or SFTP host address" placeholder="Host (e.g. ftp.example.com)">
+        <input id="ftpPort" class="modal-input" style="width:74px; margin:0;" value="22" aria-label="FTP or SFTP port" placeholder="Port">
+      </div>
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <input id="ftpUser" class="modal-input" style="flex:1; margin:0;" aria-label="FTP or SFTP username" placeholder="Username">
+        <input id="ftpPass" type="password" class="modal-input" style="flex:1; margin:0;" aria-label="FTP or SFTP password" placeholder="Password">
+      </div>
+      <input id="ftpName" class="modal-input" aria-label="Friendly server label" placeholder="Friendly Label (optional, e.g. Web Hosting)">
+      <div class="modal-actions">
+        <button type="button" class="btn" onclick="closeModal('ftpModal')">Cancel</button>
+        <button type="submit" class="btn btn-accent">Connect & Open Pane</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -420,7 +422,7 @@
   </div>
 </div>
 
-<div id="transferProgressToast" class="transfer-toast" role="status" aria-live="polite">
+<div id="transferProgressToast" class="transfer-toast" role="region" aria-label="File transfer progress">
   <div class="tp-header">
     <span id="transferProgressTitle">📡 Wi-Fi Transfer</span>
     <strong id="transferOverallPct" class="tp-pct">Scanning...</strong>
@@ -440,8 +442,9 @@
     <div id="transferCurrentFill" class="progress-fill-file"></div>
   </div>
 </div>
+<div id="transferSrAnnounce" class="sr-only" role="status" aria-live="polite"></div>
 
-<footer id="appFooter" style="position:sticky; bottom:0; z-index:40; display:flex; align-items:center; justify-content:space-between; padding:6px 14px; font-size:0.74rem; color:var(--text-dim); background:var(--surface); border-top:1px solid var(--border); flex-shrink:0;">
+<footer id="appFooter" style="position:sticky; bottom:0; z-index:40; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; padding:6px 14px; font-size:0.74rem; color:var(--text-dim); background:var(--surface); border-top:1px solid var(--border); flex-shrink:0;">
   <span id="footerAppVersion">Global File Manager</span>
   <span id="footerLanUrl"></span>
 </footer>

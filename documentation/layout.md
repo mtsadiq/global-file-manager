@@ -109,11 +109,12 @@ Clicking the **Global File Manager** icon in the Windows/Linux System Tray or ma
 
 ---
 
-## 6. Production UI Refinements (`v1.0.4`–`v1.1.4`)
-- **Sticky Bottom Status Bar (`#appFooter`):** Pinned at the bottom of both Workspace and Tools (8 Cards) views displaying `Global File Manager • v1.1.4` on the left and the live Wi-Fi URL (`Wi-Fi: http://<ip>:<port>`) on the right.
+## 6. Production UI Refinements (`v1.0.4`–`v1.1.5`)
+- **Sticky Bottom Status Bar (`#appFooter`):** Pinned at the bottom of both Workspace and Tools (8 Cards) views displaying `Global File Manager • v1.1.5` on the left and the live Wi-Fi URL (`Wi-Fi: http://<ip>:<port>`) on the right.
 - **Topbar Update Controls:** Includes a permanent **🔄 Updates** button next to `🔐 PIN & QR`, plus the contextual `⬆️ Update vX.Y.Z` badge when a newer GitHub release is detected.
 - **In-App Auto-Update Modal (`#updateModal`):** Features a live gradient download progress bar (`%`, MB downloaded, and download speed) alongside **🌐 Download in Browser** and **⬇️ Download & Install** buttons.
-- **Dual-Bar Overall + Current-File Transfer Progress Toast (`#transferProgressToast`):** Appears in the bottom-right corner during Sync, Cross-Machine Copy/Move, and Local Copy/Move operations, displaying **Overall Progress** (overall `%`, `filesDone / totalFiles`, `bytesDone / totalBytes`, speed, and ETA) and **Current File Progress** (active file path, per-file size/bytes, and individual progress bar).
+- **Mirrored Dual-Bar Transfer Progress Toast (`#transferProgressToast`):** Appears in the bottom-right corner on **all participating computers** during Sync, Cross-Machine Copy/Move, and Local Copy/Move operations—showing machine names & direction (with an emerald remote accent on receiving machines), **Overall Progress** (overall `%`, `filesDone / totalFiles`, `bytesDone / totalBytes`, speed, and ETA), **Current File Progress**, and coarse screen-reader milestone announcements (`#transferSrAnnounce`).
+- **Active Transfer Badge & `ui-reviewer` Audit Polish (`v1.1.5`):** Displays a `📡 Transferring` pill on active machines in `#machinesModal` with keyboard-accessible machine rows, modal focus trapping, WCAG AA button/error contrast, floating zero-CLS upload bar, and mobile `<768px` toast/pane polish verified by `ui-reviewer`.
 - **Persistent Multi-Pane Workspace Restore:** Automatically saves and restores the user's chosen pane layout (`1`, `2`, `4`, or `6` panes), Active/Target panes, machines, open folder paths, folder tabs, view mode, tree toggle, and sort order across app and computer restarts.
 - **Smart Open-Folder Sync Modal (`#syncModal`):** Triggered when clicking **🔄 Sync** with nothing selected, displaying Active Pane and Target Pane folder paths with **Active → Target Only** and **🔄 Two-Way Sync (Both)** actions.
 - **Online Machines & Peer Pairing Modal (`#machinesModal`):** Includes **🔄 Scan Wi-Fi** (active `/24` subnet discovery) and a macOS-only **🛡️ Allow Local Network** button (`x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork`).

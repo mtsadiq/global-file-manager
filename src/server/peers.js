@@ -19,7 +19,9 @@ import {
   completeTransferFile,
   recordTransferSkipped,
   finishTransfer,
-  getTransferProgress
+  getTransferProgress,
+  setTransferRemotePush,
+  updateRemoteTransferProgress
 } from './transferState.js';
 
 let electronNetFetch = null;
@@ -211,6 +213,58 @@ async function measureRemoteSources(peer, remotePaths) {
   }
 
   return { totalFiles, totalBytes };
+}
+
+/**
+ * Attaches a throttled, ordered progress-mirror hook so involved paired peers display live transfer progress.
+ */
+function attachRemoteProgressMirror(targetPeers, localHostname) {
+  const seenIds = new Set();
+  const peers = [];
+  for (const p of (targetPeers || [])) {
+    if (p && p.id && !seenIds.has(p.id)) {
+      seenIds.add(p.id);
+      peers.push(p);
+    }
+  }
+  if (peers.length === 0) {
+    setTransferRemotePush(null);
+    return;
+  }
+
+  let lastPushAt = 0;
+  let inFlight = false;
+  let chain = Promise.resolve();
+
+  setTransferRemotePush((snap, force) => {
+    const now = Date.now();
+    if (!force && (inFlight || now - lastPushAt < 450)) return;
+    lastPushAt = now;
+    const payload = { ...snap, initiatorHost: localHostname };
+
+    chain = chain.then(async () => {
+      inFlight = true;
+      try {
+        await Promise.allSettled(
+          peers.map((peer) =>
+            peerFetch(`${peer.url}/api/transfer/remote-progress`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-gfm-token': peer.token
+              },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(2000)
+            })
+          )
+        );
+      } catch {
+        // Never block or fail transfer if progress mirror fails
+      } finally {
+        inFlight = false;
+      }
+    });
+  });
 }
 
 export function registerPeerRoutes(app, { getMdnsPeers, scanSubnet, port: localPort = 8080, hostname: localHostname = os.hostname(), broadcastWs }) {
@@ -431,6 +485,14 @@ export function registerPeerRoutes(app, { getMdnsPeers, scanSubnet, port: localP
     res.json(getTransferProgress());
   });
 
+  app.post('/api/transfer/remote-progress', (req, res) => {
+    const snap = updateRemoteTransferProgress(req.body || {});
+    if (snap && !snap.active && snap.phase === 'done') {
+      clearFolderSizeCache();
+    }
+    res.json({ status: 'ok' });
+  });
+
   app.post('/api/transfer/peer', async (req, res) => {
     try {
       const { fromPeerId = 'local', toPeerId = 'local', sources = [], destinationDir, mode = 'copy' } = req.body || {};
@@ -441,9 +503,20 @@ export function registerPeerRoutes(app, { getMdnsPeers, scanSubnet, port: localP
         return res.status(400).json({ error: 'Use /api/copy for local-to-local transfers' });
       }
 
+      const fromPeerObj = fromPeerId !== 'local' ? getPeerById(fromPeerId) : null;
+      const toPeerObj = toPeerId !== 'local' ? getPeerById(toPeerId) : null;
+      const fromLabel = fromPeerId === 'local' ? localHostname : (fromPeerObj?.hostname || 'Remote');
+      const toLabel = toPeerId === 'local' ? localHostname : (toPeerObj?.hostname || 'Remote');
+      attachRemoteProgressMirror([fromPeerObj, toPeerObj], localHostname);
+
       const transferred = [];
       const skipped = [];
-      beginTransferScanning(mode === 'move' ? 'move' : 'copy', 'Calculating total size...');
+      beginTransferScanning(mode === 'move' ? 'move' : 'copy', 'Calculating total size...', {
+        direction: 'one-way',
+        sourceLabel: fromLabel,
+        targetLabel: toLabel,
+        initiatorHost: localHostname
+      });
 
       // Helper: upload a local file or folder tree to a remote peer with live chunk progress
       async function uploadLocalItemToPeer(peer, localPath, remoteDir) {
@@ -669,7 +742,18 @@ export function registerPeerRoutes(app, { getMdnsPeers, scanSubnet, port: localP
         return res.status(400).json({ error: 'Both panes are showing the exact same folder' });
       }
 
-      beginTransferScanning('sync', 'Scanning & comparing both folders...');
+      const leftPeerObj = leftPeerId !== 'local' ? getPeerById(leftPeerId) : null;
+      const rightPeerObj = rightPeerId !== 'local' ? getPeerById(rightPeerId) : null;
+      const leftLabel = leftPeerId === 'local' ? localHostname : (leftPeerObj?.hostname || 'Remote');
+      const rightLabel = rightPeerId === 'local' ? localHostname : (rightPeerObj?.hostname || 'Remote');
+      attachRemoteProgressMirror([leftPeerObj, rightPeerObj], localHostname);
+
+      beginTransferScanning('sync', 'Scanning & comparing both folders...', {
+        direction,
+        sourceLabel: leftLabel,
+        targetLabel: rightLabel,
+        initiatorHost: localHostname
+      });
 
       async function fetchSideManifest(peerId, rootPath) {
         if (peerId === 'local') {

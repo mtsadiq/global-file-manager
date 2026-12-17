@@ -16,6 +16,7 @@ import { registerPeerRoutes } from './peers.js';
 import { registerFtpRoutes } from './ftp.js';
 import { registerUpdateRoutes } from './updater.js';
 import { registerWorkspaceRoutes } from './workspace.js';
+import { setTransferBroadcast, getTransferProgress, clearRemoteTransferTimer } from './transferState.js';
 import { requireAuth, registerAuthRoutes, getAuthSummary, isAuthenticated } from './auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -58,7 +59,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws/live' });
-  let mdns = startMdns({ port, hostname, version: '1.1.4' });
+  let mdns = startMdns({ port, hostname, version: '1.1.5' });
   let lastLanIp = getLanIp();
 
   function getServerInfo() {
@@ -66,7 +67,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
     return {
       status: 'ok',
       app: 'Global File Manager',
-      version: '1.1.4',
+      version: '1.1.5',
       hostname,
       platform: process.platform,
       lanIp,
@@ -83,6 +84,10 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
       if (client.readyState === 1) client.send(msg);
     }
   }
+
+  setTransferBroadcast((snap) => {
+    broadcastWs({ type: 'transfer-progress', data: snap });
+  });
 
   app.get('/api/health', (_req, res) => res.json(getServerInfo()));
   registerAuthRoutes(app);
@@ -134,6 +139,10 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
       return;
     }
     ws.send(JSON.stringify({ type: 'welcome', data: getServerInfo() }));
+    const activeTransfer = getTransferProgress();
+    if (activeTransfer?.active) {
+      ws.send(JSON.stringify({ type: 'transfer-progress', data: activeTransfer }));
+    }
     ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(raw.toString());
@@ -150,7 +159,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
       lastLanIp = newIp;
       console.log(`[Network] LAN IP changed: ${oldIp} -> ${newIp}. Refreshing mDNS...`);
       try { mdns.stop(); } catch {}
-      mdns = startMdns({ port, hostname, version: '1.1.4' });
+      mdns = startMdns({ port, hostname, version: '1.1.5' });
       const info = getServerInfo();
       broadcastWs({ type: 'network', data: info });
       if (typeof opts.onNetworkChange === 'function') {
@@ -161,6 +170,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
 
   function stop() {
     clearInterval(networkWatcher);
+    clearRemoteTransferTimer();
     clipWatcher.stop();
     monitorWatcher.stop();
     mdns.stop();
@@ -175,7 +185,7 @@ export async function startServer(requestedPort = Number(process.env.PORT) || 80
         if (err.code === 'EADDRINUSE' && candidatePort === 8080 && !process.env.PORT) {
           console.warn('[Server] Port 8080 EADDRINUSE; falling back to 18880.');
           try { mdns.stop(); } catch {}
-          mdns = startMdns({ port: 18880, hostname, version: '1.1.4' });
+          mdns = startMdns({ port: 18880, hostname, version: '1.1.5' });
           tryListen(18880);
         } else {
           reject(err);

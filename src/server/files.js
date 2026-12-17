@@ -509,7 +509,7 @@ export function registerFileRoutes(app) {
       const destDir = resolveSafePath(destinationDir);
       const copied = [];
 
-      beginTransferScanning('copy', 'Calculating total size...');
+      beginTransferScanning('copy', 'Calculating total size...', { sourceLabel: 'This Computer', targetLabel: 'This Computer' });
       const { totalFiles, totalBytes } = await measureLocalSources(sources);
       beginTransferExecution(totalFiles, totalBytes);
 
@@ -565,7 +565,7 @@ export function registerFileRoutes(app) {
 
       if (exdevItems.length > 0) {
         tracked = true;
-        beginTransferScanning('move', 'Calculating total size...');
+        beginTransferScanning('move', 'Calculating total size...', { sourceLabel: 'This Computer', targetLabel: 'This Computer' });
         const { totalFiles, totalBytes } = await measureLocalSources(exdevItems.map((x) => x.src));
         beginTransferExecution(totalFiles, totalBytes);
         for (const { src, dest } of exdevItems) {

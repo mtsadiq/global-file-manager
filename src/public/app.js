@@ -14,7 +14,8 @@ const state = {
   targetPaneId: 2,
   selectMode: false,
   panes: [],
-  folderSizes: new Map()
+  folderSizes: new Map(),
+  activeTransfer: null
 };
 
 function apiPrefix(machineId) {
@@ -66,8 +67,10 @@ function esc(str) {
 let toastTimer;
 function notify(msg, isError = false) {
   const t = document.getElementById('toast');
+  const xferBox = document.getElementById('transferProgressToast');
+  const xferVisible = xferBox && xferBox.style.display === 'block';
   t.textContent = msg;
-  t.className = 'toast show' + (isError ? ' error' : '');
+  t.className = 'toast show' + (isError ? ' error' : '') + (xferVisible ? ' above-xfer' : '');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
 }
@@ -180,7 +183,7 @@ async function init() {
     document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
     const verEl = document.getElementById('footerAppVersion');
     const urlEl = document.getElementById('footerLanUrl');
-    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.4'}`;
+    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.5'}`;
     if (urlEl) urlEl.textContent = state.server.url ? `Wi-Fi: ${state.server.url}` : '';
     const macNetBtn = document.getElementById('btnMacLocalNet');
     if (macNetBtn && state.server.platform === 'darwin') macNetBtn.style.display = 'inline-flex';
@@ -203,12 +206,16 @@ async function init() {
 
   await loadDrivesAndInitPanes();
   connectLiveSocket();
+  fetch('/api/transfer/progress')
+    .then((r) => r.json())
+    .then((p) => { if (p?.active) applyTransferProgressUpdate(p); })
+    .catch(() => {});
 
   // First-run welcome: prompt host user to pick/confirm their 4-digit PIN
   if (authStatus.isLocal && authStatus.pinConfigured === false) {
     document.getElementById('firstRunPinInput').value = authStatus.pin || '1234';
     document.getElementById('firstRunPinToggle').checked = authStatus.pinEnabled !== false;
-    document.getElementById('firstRunPinModal').classList.add('open');
+    openModalDialog('firstRunPinModal', 'firstRunPinInput');
     document.getElementById('firstRunPinInput').select();
   }
 
@@ -281,7 +288,7 @@ function openUpdateModal() {
   if (barFill) barFill.style.width = '0%';
   document.getElementById('updateProgressNote').textContent = '';
   document.getElementById('btnInstallUpdateNow').disabled = false;
-  document.getElementById('updateModal').classList.add('open');
+  openModalDialog('updateModal');
 }
 
 async function installUpdateNow() {
@@ -757,10 +764,10 @@ function renderPanes() {
     const tabsHtml = p.tabs.map((t, idx) => {
       const short = t.split(/[\\/]/).filter(Boolean).pop() || t;
       const closeBtn = p.tabs.length > 1
-        ? `<span class="ftab-close" title="Close tab" onclick="event.stopPropagation(); closePaneTab(${p.id}, ${idx})">✕</span>`
+        ? `<button type="button" class="ftab-close" aria-label="Close ${esc(short)} tab" title="Close tab" onclick="closePaneTab(${p.id}, ${idx})">✕</button>`
         : '';
-      return `<button class="ftab ${idx === p.activeTabIdx ? 'active' : ''}" title="${esc(t)}" onclick="switchPaneTab(${p.id}, ${idx})">${esc(short)}${closeBtn}</button>`;
-    }).join('') + `<button class="ftab" aria-label="New tab in Pane ${p.id}" title="Open new folder tab" onclick="addPaneTab(${p.id})">+</button>`;
+      return `<div class="ftab-wrap ${idx === p.activeTabIdx ? 'active' : ''}"><button type="button" class="ftab" title="${esc(t)}" onclick="switchPaneTab(${p.id}, ${idx})">${esc(short)}</button>${closeBtn}</div>`;
+    }).join('') + `<button type="button" class="ftab-add" aria-label="New tab in Pane ${p.id}" title="Open new folder tab" onclick="addPaneTab(${p.id})">+</button>`;
 
     // Filter + Sort entries
     const q = p.filter.trim().toLowerCase();
@@ -826,14 +833,16 @@ function renderPanes() {
           </tr>
         `;
       }).join('');
+      const sortAria = (field) => p.sortBy === field ? (p.sortAsc ? 'ascending' : 'descending') : 'none';
+      const sortArrow = (field) => p.sortBy === field ? (p.sortAsc ? '▴' : '▾') : '';
       contentHtml = `
         <table class="file-table">
           <thead>
             <tr>
-              <th onclick="toggleSort(${p.id}, 'name')">Name ${p.sortBy === 'name' ? (p.sortAsc ? '▴' : '▾') : ''}</th>
-              <th onclick="toggleSort(${p.id}, 'size')">Size ${p.sortBy === 'size' ? (p.sortAsc ? '▴' : '▾') : ''}</th>
+              <th aria-sort="${sortAria('name')}"><button type="button" class="th-sort-btn" onclick="toggleSort(${p.id}, 'name')">Name ${sortArrow('name')}</button></th>
+              <th aria-sort="${sortAria('size')}"><button type="button" class="th-sort-btn" onclick="toggleSort(${p.id}, 'size')">Size ${sortArrow('size')}</button></th>
               <th class="col-extra">Type</th>
-              <th class="col-extra" onclick="toggleSort(${p.id}, 'date')">Modified ${p.sortBy === 'date' ? (p.sortAsc ? '▴' : '▾') : ''}</th>
+              <th class="col-extra" aria-sort="${sortAria('date')}"><button type="button" class="th-sort-btn" onclick="toggleSort(${p.id}, 'date')">Modified ${sortArrow('date')}</button></th>
             </tr>
           </thead>
           <tbody>${parentRowHtml}${rows || (!parentRowHtml ? '<tr><td colspan="4" class="dim-col" style="padding:20px;text-align:center;">Empty folder</td></tr>' : '')}</tbody>
@@ -1093,6 +1102,202 @@ async function refreshAllPanes() {
 }
 
 // --- Copy, Move, Sync, Delete, New Folder, Rename, Upload ---
+let transferHideTimer = null;
+let lastFinishedTransferId = null;
+let lastAnnouncedTransferId = null;
+let lastAnnouncedMilestone = -1;
+
+function announceTransferMilestone(msg) {
+  const sr = document.getElementById('transferSrAnnounce');
+  if (sr && msg) sr.textContent = msg;
+}
+
+function formatTransferTitle(p, fallbackTitle = '') {
+  const myHost = (state.server?.hostname || '').toLowerCase();
+  const hasHosts = p.sourceLabel && p.targetLabel && p.sourceLabel !== p.targetLabel;
+  if (p.operation === 'sync') {
+    if (hasHosts) {
+      return p.direction === 'two-way'
+        ? `🔄 Two-Way Sync • ${p.sourceLabel} ↔ ${p.targetLabel}`
+        : `🔄 Sync • ${p.sourceLabel} → ${p.targetLabel}`;
+    }
+    return fallbackTitle || '🔄 Folder Sync';
+  }
+  if (hasHosts) {
+    if (p.isRemote) {
+      if (myHost && p.targetLabel.toLowerCase() === myHost) {
+        return `📡 Receiving • ${p.sourceLabel} → ${p.targetLabel}`;
+      }
+      if (myHost && p.sourceLabel.toLowerCase() === myHost) {
+        return `📡 Sending • ${p.sourceLabel} → ${p.targetLabel}`;
+      }
+      return `📡 Wi-Fi Transfer • ${p.sourceLabel} → ${p.targetLabel}`;
+    }
+    return `${p.operation === 'move' ? '📡 Wi-Fi Move' : '📡 Wi-Fi Copy'} • ${p.sourceLabel} → ${p.targetLabel}`;
+  }
+  return fallbackTitle || (p.operation === 'move' ? '📁 Moving Files' : '📁 Copying Files');
+}
+
+function defaultTransferVerb(p, fallbackVerb = '') {
+  if (fallbackVerb) return fallbackVerb;
+  if (p.operation === 'sync') return 'Syncing';
+  if (p.operation === 'move') return 'Moving';
+  if (p.isRemote) return 'Receiving';
+  return 'Copying';
+}
+
+function applyTransferProgressUpdate(p, opts = {}) {
+  if (!p) return;
+  const box = document.getElementById('transferProgressToast');
+  const titleEl = document.getElementById('transferProgressTitle');
+  const pctEl = document.getElementById('transferOverallPct');
+  const filesEl = document.getElementById('transferOverallFiles');
+  const bytesEl = document.getElementById('transferOverallBytes');
+  const overallFillEl = document.getElementById('transferOverallFill');
+  const fileEl = document.getElementById('transferProgressFile');
+  const fileStatsEl = document.getElementById('transferCurrentFileStats');
+  const currentFillEl = document.getElementById('transferCurrentFill');
+  if (!box) return;
+
+  const refreshMachinesIfOpen = () => {
+    if (document.getElementById('machinesModal')?.classList.contains('open')) {
+      renderMachinesModal();
+    }
+  };
+
+  if (p.active) {
+    clearTimeout(transferHideTimer);
+    state.activeTransfer = p;
+    refreshMachinesIfOpen();
+
+    box.classList.toggle('is-remote', Boolean(p.isRemote));
+    const fullTitle = formatTransferTitle(p, opts.fallbackTitle);
+    if (titleEl) {
+      titleEl.textContent = fullTitle;
+      titleEl.title = fullTitle;
+    }
+    box.style.display = 'block';
+
+    const curId = p.transferId || 'active';
+    if (curId !== lastAnnouncedTransferId) {
+      lastAnnouncedTransferId = curId;
+      lastAnnouncedMilestone = 0;
+      announceTransferMilestone(`${fullTitle} started`);
+    }
+
+    if (p.phase === 'scanning') {
+      if (pctEl) pctEl.textContent = 'Scanning...';
+      if (filesEl) filesEl.textContent = 'Counting files & total size...';
+      if (bytesEl) bytesEl.textContent = '';
+      if (overallFillEl) {
+        overallFillEl.classList.add('indeterminate');
+        overallFillEl.style.width = '45%';
+      }
+      if (fileEl) {
+        fileEl.textContent = p.currentFile || 'Preparing...';
+        fileEl.title = p.currentFile || '';
+      }
+      if (fileStatsEl) fileStatsEl.textContent = '';
+      if (currentFillEl) currentFillEl.style.width = '0%';
+      return;
+    }
+
+    if (overallFillEl) overallFillEl.classList.remove('indeterminate');
+    const pct = typeof p.overallPercent === 'number' ? p.overallPercent : 0;
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (overallFillEl) overallFillEl.style.width = `${Math.max(2, pct)}%`;
+
+    const milestone = pct >= 75 ? 75 : (pct >= 50 ? 50 : (pct >= 25 ? 25 : 0));
+    if (milestone > lastAnnouncedMilestone) {
+      lastAnnouncedMilestone = milestone;
+      announceTransferMilestone(`${fullTitle}: ${milestone}% complete`);
+    }
+
+    const filesDoneStr = (p.filesDone || 0).toLocaleString();
+    const totalFilesStr = (p.totalFiles || 0).toLocaleString();
+    if (filesEl) {
+      filesEl.textContent = p.totalFiles > 0 ? `${filesDoneStr} / ${totalFilesStr} files` : `${filesDoneStr} files`;
+    }
+
+    const bytesText = p.totalBytes > 0
+      ? `${formatBytes(p.bytesDone)} / ${formatBytes(p.totalBytes)}`
+      : formatBytes(p.bytesDone);
+    const speedText = p.speedBps > 0 ? ` • ${formatBytes(p.speedBps)}/s` : '';
+    const etaText = p.etaSec > 0 ? ` • ${formatEta(p.etaSec)}` : '';
+    if (bytesEl) bytesEl.textContent = `${bytesText}${speedText}${etaText}`;
+
+    const verb = defaultTransferVerb(p, opts.fallbackVerb);
+    if (fileEl) {
+      const fileLabel = p.currentFile ? `${verb}: ${p.currentFile}` : `${verb}...`;
+      fileEl.textContent = fileLabel;
+      fileEl.title = p.currentFile || '';
+    }
+    if (p.currentFileSize > 0) {
+      const curBytes = Math.min(p.currentFileBytes || 0, p.currentFileSize);
+      const curPct = typeof p.currentFilePercent === 'number' ? p.currentFilePercent : 0;
+      if (fileStatsEl) fileStatsEl.textContent = `${formatBytes(curBytes)} / ${formatBytes(p.currentFileSize)} (${curPct}%)`;
+      if (currentFillEl) currentFillEl.style.width = `${curPct}%`;
+    } else {
+      if (fileStatsEl) fileStatsEl.textContent = '';
+      if (currentFillEl) currentFillEl.style.width = '100%';
+    }
+    return;
+  }
+
+  state.activeTransfer = null;
+  refreshMachinesIfOpen();
+
+    if (p.phase === 'done') {
+    const idKey = p.transferId || `done-${p.updatedAt || Date.now()}`;
+    const isNewFinish = idKey !== lastFinishedTransferId;
+    if (isNewFinish) {
+      lastFinishedTransferId = idKey;
+      announceTransferMilestone(`Transfer completed: ${(p.filesDone || 0).toLocaleString()} files, ${formatBytes(p.bytesDone || 0)}`);
+    }
+
+    if (box.style.display === 'block' || (p.isRemote && isNewFinish)) {
+      box.classList.toggle('is-remote', Boolean(p.isRemote));
+      if (titleEl) titleEl.textContent = formatTransferTitle(p, opts.fallbackTitle);
+      box.style.display = 'block';
+      if (overallFillEl) {
+        overallFillEl.classList.remove('indeterminate');
+        overallFillEl.style.width = '100%';
+      }
+      if (pctEl) pctEl.textContent = '100%';
+      if (currentFillEl) currentFillEl.style.width = '100%';
+      const filesDoneStr = (p.filesDone || 0).toLocaleString();
+      const totalFilesStr = (p.totalFiles || 0).toLocaleString();
+      if (filesEl) {
+        filesEl.textContent = p.totalFiles > 0 ? `${filesDoneStr} / ${totalFilesStr} files` : `${filesDoneStr} files`;
+      }
+      if (bytesEl) {
+        bytesEl.textContent = p.totalBytes > 0
+          ? `${formatBytes(p.bytesDone)} / ${formatBytes(p.totalBytes)}`
+          : formatBytes(p.bytesDone);
+      }
+      clearTimeout(transferHideTimer);
+      transferHideTimer = setTimeout(() => { box.style.display = 'none'; }, 1400);
+    }
+
+    if (p.isRemote && isNewFinish) {
+      state.folderSizes.clear();
+      Promise.all(
+        state.panes.slice(0, state.layout)
+          .filter((pn) => pn.source === 'local')
+          .map((pn) => loadPaneDirectory(pn.id, true, { silent: true, skipSave: true }))
+      ).catch(() => {});
+      const peerName = p.initiatorHost || p.sourceLabel || 'connected computer';
+      notify(`Transfer with ${peerName} completed (${(p.filesDone || 0).toLocaleString()} files • ${formatBytes(p.bytesDone || 0)})`);
+    }
+    return;
+  }
+
+  // phase === 'idle' (error or stale timeout)
+  clearTimeout(transferHideTimer);
+  if (overallFillEl) overallFillEl.classList.remove('indeterminate');
+  box.style.display = 'none';
+}
+
 function startTransferProgressMonitor({ title, actionVerb, prefix = '', delayShowMs = 0 }) {
   const box = document.getElementById('transferProgressToast');
   const titleEl = document.getElementById('transferProgressTitle');
@@ -1110,6 +1315,8 @@ function startTransferProgressMonitor({ title, actionVerb, prefix = '', delaySho
   const reveal = () => {
     if (stopped || shown || !box) return;
     shown = true;
+    clearTimeout(transferHideTimer);
+    box.classList.remove('is-remote');
     if (titleEl) titleEl.textContent = title || '📡 Wi-Fi Transfer';
     if (pctEl) pctEl.textContent = 'Scanning...';
     if (filesEl) filesEl.textContent = 'Counting files & total size...';
@@ -1132,49 +1339,10 @@ function startTransferProgressMonitor({ title, actionVerb, prefix = '', delaySho
     try {
       const p = await fetch(`${prefix}/api/transfer/progress`).then((r) => r.json());
       if (!p.active) return;
-      if (!shown) reveal();
-
-      if (p.phase === 'scanning') {
-        if (pctEl) pctEl.textContent = 'Scanning...';
-        if (filesEl) filesEl.textContent = 'Counting files & total size...';
-        if (bytesEl) bytesEl.textContent = '';
-        if (overallFillEl) overallFillEl.classList.add('indeterminate');
-        if (fileEl) fileEl.textContent = p.currentFile || 'Preparing...';
-        if (fileStatsEl) fileStatsEl.textContent = '';
-        if (currentFillEl) currentFillEl.style.width = '0%';
-        return;
-      }
-
-      if (overallFillEl) overallFillEl.classList.remove('indeterminate');
-      const pct = typeof p.overallPercent === 'number' ? p.overallPercent : 0;
-      if (pctEl) pctEl.textContent = `${pct}%`;
-      if (overallFillEl) overallFillEl.style.width = `${Math.max(2, pct)}%`;
-
-      const filesDoneStr = (p.filesDone || 0).toLocaleString();
-      const totalFilesStr = (p.totalFiles || 0).toLocaleString();
-      if (filesEl) {
-        filesEl.textContent = p.totalFiles > 0 ? `${filesDoneStr} / ${totalFilesStr} files` : `${filesDoneStr} files`;
-      }
-
-      const bytesText = p.totalBytes > 0
-        ? `${formatBytes(p.bytesDone)} / ${formatBytes(p.totalBytes)}`
-        : formatBytes(p.bytesDone);
-      const speedText = p.speedBps > 0 ? ` • ${formatBytes(p.speedBps)}/s` : '';
-      const etaText = p.etaSec > 0 ? ` • ${formatEta(p.etaSec)}` : '';
-      if (bytesEl) bytesEl.textContent = `${bytesText}${speedText}${etaText}`;
-
-      if (fileEl) fileEl.textContent = p.currentFile ? `${actionVerb}: ${p.currentFile}` : `${actionVerb}...`;
-      if (p.currentFileSize > 0) {
-        const curBytes = Math.min(p.currentFileBytes || 0, p.currentFileSize);
-        const curPct = typeof p.currentFilePercent === 'number' ? p.currentFilePercent : 0;
-        if (fileStatsEl) fileStatsEl.textContent = `${formatBytes(curBytes)} / ${formatBytes(p.currentFileSize)} (${curPct}%)`;
-        if (currentFillEl) currentFillEl.style.width = `${curPct}%`;
-      } else {
-        if (fileStatsEl) fileStatsEl.textContent = '';
-        if (currentFillEl) currentFillEl.style.width = '100%';
-      }
+      if (!shown) shown = true;
+      applyTransferProgressUpdate(p, { fallbackTitle: title, fallbackVerb: actionVerb });
     } catch {}
-  }, 350);
+  }, 450);
 
   return {
     finish: () => {
@@ -1188,12 +1356,14 @@ function startTransferProgressMonitor({ title, actionVerb, prefix = '', delaySho
       }
       if (pctEl) pctEl.textContent = '100%';
       if (currentFillEl) currentFillEl.style.width = '100%';
-      setTimeout(() => { box.style.display = 'none'; }, 1200);
+      clearTimeout(transferHideTimer);
+      transferHideTimer = setTimeout(() => { box.style.display = 'none'; }, 1400);
     },
     stop: () => {
       stopped = true;
       if (showTimer) clearTimeout(showTimer);
       clearInterval(pollTimer);
+      state.activeTransfer = null;
       if (overallFillEl) overallFillEl.classList.remove('indeterminate');
       if (box) box.style.display = 'none';
     }
@@ -1309,7 +1479,7 @@ function openSyncFoldersModal() {
   document.getElementById('syncLeftPath').textContent = srcPane.path;
   document.getElementById('syncRightLabel').textContent = `Target Pane ${dstPane.id} (${paneMachineLabel(dstPane)})`;
   document.getElementById('syncRightPath').textContent = dstPane.path;
-  document.getElementById('syncModal').classList.add('open');
+  openModalDialog('syncModal');
 }
 
 async function runOpenFolderSync(direction = 'two-way') {
@@ -1394,7 +1564,7 @@ function openConfirmModal(title, message, onConfirm) {
     closeModal('confirmModal');
     await onConfirm();
   };
-  document.getElementById('confirmModal').classList.add('open');
+  openModalDialog('confirmModal', 'confirmModalBtn');
 }
 
 function deleteItems(paneId, paths) {
@@ -1551,20 +1721,38 @@ function setupGlobalClicks() {
   });
 }
 
-// --- Commander Keyboard Shortcuts & Modal Escape/Enter ---
+// --- Commander Keyboard Shortcuts & Modal Focus Management ---
 function setupKeyboardShortcuts() {
   document.addEventListener('keydown', (e) => {
     const openModal = document.querySelector('.modal-overlay.open');
-    if (e.key === 'Escape' && openModal && openModal.id !== 'pinLockModal') {
-      openModal.classList.remove('open');
+    if (openModal) {
+      if (e.key === 'Escape' && openModal.id !== 'pinLockModal') {
+        closeModal(openModal.id);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const focusables = Array.from(
+          openModal.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      }
       return;
     }
-    if (openModal) return;
     if (e.target.matches('input, textarea, select')) return;
     const inWorkspace = document.getElementById('sec-workspace')?.classList.contains('active');
     if (!inWorkspace) return;
 
-    if (e.key === 'Tab' && state.layout > 1) {
+    if ((e.key === '\\' || (e.altKey && e.key === 'ArrowRight')) && state.layout > 1) {
       e.preventDefault();
       selectPane((state.activePaneId % state.layout) + 1);
     } else if (e.key === 'F5') {
@@ -1613,6 +1801,10 @@ async function submitPinUnlock() {
     notify('Unlocked!');
     await loadDrivesAndInitPanes();
   connectLiveSocket();
+  fetch('/api/transfer/progress')
+    .then((r) => r.json())
+    .then((p) => { if (p?.active) applyTransferProgressUpdate(p); })
+    .catch(() => {});
   } catch (err) {
     notify(err.message, true);
     [0, 1, 2, 3].forEach(i => document.getElementById('pin' + i).value = '');
@@ -1634,7 +1826,7 @@ async function openPinSettingsModal() {
     document.getElementById('qrImage').src = qr.qrDataUrl;
     const fwBtn = document.getElementById('btnWinFirewall');
     if (fwBtn) fwBtn.style.display = state.server?.platform === 'win32' ? 'inline-flex' : 'none';
-    document.getElementById('pinSettingsModal').classList.add('open');
+    openModalDialog('pinSettingsModal');
   } catch (err) {
     notify(err.message, true);
   }
@@ -1672,6 +1864,20 @@ function promptCustomPin() {
 }
 
 // --- Modal & Section Helpers ---
+const modalLastFocus = new Map();
+
+function openModalDialog(id, focusElId = null) {
+  const modal = document.getElementById(id);
+  if (!modal) return;
+  if (document.activeElement && document.activeElement !== document.body) {
+    modalLastFocus.set(id, document.activeElement);
+  }
+  modal.classList.add('open');
+  const target = (focusElId && document.getElementById(focusElId)) ||
+    modal.querySelector('input:not(:disabled), button:not(:disabled), select:not(:disabled), [href]');
+  if (target) setTimeout(() => target.focus(), 10);
+}
+
 function openInputModal(title, hint, defaultVal, onConfirm) {
   document.getElementById('inputModalTitle').textContent = title;
   document.getElementById('inputModalHint').textContent = hint;
@@ -1688,13 +1894,18 @@ function openInputModal(title, hint, defaultVal, onConfirm) {
   };
   confirmBtn.onclick = submit;
   field.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); submit(); } };
-  document.getElementById('inputModal').classList.add('open');
-  field.focus();
+  openModalDialog('inputModal', 'inputModalField');
   field.select();
 }
 
 function closeModal(id) {
-  document.getElementById(id).classList.remove('open');
+  const modal = document.getElementById(id);
+  if (modal) modal.classList.remove('open');
+  const opener = modalLastFocus.get(id);
+  modalLastFocus.delete(id);
+  if (opener && typeof opener.focus === 'function' && document.contains(opener)) {
+    opener.focus();
+  }
 }
 
 function switchSection(name) {
@@ -2059,6 +2270,8 @@ function connectLiveSocket() {
         }
       } else if (msg.type === 'peers-updated') {
         refreshPeers(false, true);
+      } else if (msg.type === 'transfer-progress' && msg.data) {
+        applyTransferProgressUpdate(msg.data);
       }
     } catch {}
   };
@@ -2195,7 +2408,7 @@ function renderMonitorDrives(drives) {
 
 // --- Online Machines & Peer Pairing (Milestone 5.1 & 5.2) ---
 async function openMachinesModal() {
-  document.getElementById('machinesModal').classList.add('open');
+  openModalDialog('machinesModal');
   await refreshPeers();
 }
 
@@ -2238,32 +2451,46 @@ async function refreshPeers(activeScan = false, autoOpenInPane2 = false) {
   }
 }
 
+function isMachineInActiveTransfer(hostname) {
+  const xfer = state.activeTransfer;
+  if (!xfer?.active || !hostname) return false;
+  const h = hostname.toLowerCase();
+  return [xfer.sourceLabel, xfer.targetLabel, xfer.initiatorHost].some((v) => v && v.toLowerCase() === h);
+}
+
 function renderMachinesModal() {
   const list = document.getElementById('machinesList');
   if (!list) return;
+  const localActiveBadge = state.activeTransfer?.active ? '<span class="pane-badge xfer-tag">📡 Transferring</span>' : '';
   const rows = [
-    `<div class="dup-row ${state.toolsMachineId === 'local' ? 'selected' : ''}" style="border-color:${state.toolsMachineId === 'local' ? 'var(--primary)' : 'transparent'}" onclick="selectToolsMachine('local')">
-      <span>💻</span>
-      <div class="dup-info">
-        <div class="dup-name">${esc(state.server?.hostname || 'This Computer')} <span class="pane-badge active-tag">This PC</span></div>
-        <div class="dup-path">${esc(state.server?.url || 'localhost')}</div>
-      </div>
+    `<div class="machine-row ${state.toolsMachineId === 'local' ? 'is-selected' : ''}">
+      <button type="button" class="machine-select-btn" onclick="selectToolsMachine('local')">
+        <span aria-hidden="true">💻</span>
+        <span class="dup-info">
+          <span class="dup-name"><span class="dup-name-txt">${esc(state.server?.hostname || 'This Computer')}</span><span class="pane-badge active-tag">This PC</span>${localActiveBadge}</span>
+          <span class="dup-path">${esc(state.server?.url || 'localhost')}</span>
+        </span>
+      </button>
     </div>`
   ];
 
   for (const pr of state.peers) {
     const icon = pr.platform === 'darwin' ? '🍏' : '💻';
     const isSel = state.toolsMachineId === pr.id;
+    const peerActiveBadge = isMachineInActiveTransfer(pr.hostname) ? '<span class="pane-badge xfer-tag">📡 Transferring</span>' : '';
+    const actionCall = pr.paired ? `selectToolsMachine('${esc(pr.id)}')` : `prefillPair('${esc(pr.ip)}', ${pr.port})`;
     rows.push(`
-      <div class="dup-row" style="border-color:${isSel ? 'var(--success)' : 'transparent'}">
-        <span>${icon}</span>
-        <div class="dup-info" onclick="${pr.paired ? `selectToolsMachine('${esc(pr.id)}')` : `prefillPair('${esc(pr.ip)}', ${pr.port})`}">
-          <div class="dup-name">${esc(pr.hostname)} ${pr.paired ? '<span class="pane-badge target-tag">Paired</span>' : '<span class="pane-badge idle-tag">Found on Wi-Fi</span>'}</div>
-          <div class="dup-path">${esc(pr.ip)}:${pr.port} (${esc(pr.platform)})</div>
-        </div>
+      <div class="machine-row ${isSel ? 'is-selected-peer' : ''}">
+        <button type="button" class="machine-select-btn" onclick="${actionCall}">
+          <span aria-hidden="true">${icon}</span>
+          <span class="dup-info">
+            <span class="dup-name"><span class="dup-name-txt">${esc(pr.hostname)}</span>${pr.paired ? '<span class="pane-badge target-tag">Paired</span>' : '<span class="pane-badge idle-tag">Found on Wi-Fi</span>'}${peerActiveBadge}</span>
+            <span class="dup-path">${esc(pr.ip)}:${pr.port} (${esc(pr.platform)})</span>
+          </span>
+        </button>
         ${pr.paired
-          ? `<button class="btn btn-xs btn-danger" aria-label="Unpair machine" title="Unpair machine" onclick="unpairPeer('${esc(pr.id)}')">✕</button>`
-          : `<button class="btn btn-xs btn-primary" onclick="prefillPair('${esc(pr.ip)}', ${pr.port})">Pair</button>`}
+          ? `<button type="button" class="btn btn-xs btn-danger" aria-label="Unpair ${esc(pr.hostname)}" title="Unpair machine" onclick="unpairPeer('${esc(pr.id)}')">✕</button>`
+          : `<button type="button" class="btn btn-xs btn-primary" onclick="prefillPair('${esc(pr.ip)}', ${pr.port})">Pair</button>`}
       </div>
     `);
   }
@@ -2341,8 +2568,7 @@ async function switchPaneMachine(paneId, machineId, silentFallback = false) {
   if (machineId === '__ftp__') {
     pendingFtpPaneId = paneId;
     renderPanes();
-    document.getElementById('ftpModal').classList.add('open');
-    document.getElementById('ftpHost').focus();
+    openModalDialog('ftpModal', 'ftpHost');
     return;
   }
   const pane = getPane(paneId);
