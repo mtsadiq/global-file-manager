@@ -158,3 +158,10 @@
 - [x] **20.3 Unified Live Progress UI, Machine Names & Active Transfer Badge:** Update `src/public/app.js` and `src/public/styles.css` to render WebSocket mirrored progress with clear machine direction titles, emerald remote border accent, auto-refresh on remote completion, and `📡 Transferring` badge in `#machinesModal`.
 - [x] **20.4 UI/UX Audit via `ui-reviewer` & Polish Fixes:** Consult `ui-reviewer` on `index.html`, `styles.css`, and `app.js`, apply recommended accessibility/responsive/layout fixes, and verify syntax.
 - [x] **20.5 Documentation Update, Two-Server Verification & GitHub Release (`v1.1.5`):** Update `blueprint.md` and `layout.md`, bump version to `1.1.5`, run two-server WebSocket + stale-watchdog verification tests, and push/tag `v1.1.5` on GitHub.
+
+---
+
+## Milestone 21: Opened-Folder Total Size & File Count in Pane Header (`v1.1.6`)
+- [x] **21.1 Deep Folder Totals API (`fileCount`, `folderCount` & `?deep=1`):** Extend `computeFolderSize` and `GET /api/folder-size` in `src/server/files.js` with `fileCount`, `folderCount`, and a 250k-entry `?deep=1` mode cached separately from row scans.
+- [x] **21.2 Pane Top-Bar Folder Totals Badge & Live Refresh:** Display the opened folder's total size and file count next to the folder tabs/`+` button in `.pane-row2` (`styles.css` & `app.js`), refreshing automatically after transfers and refreshes.
+- [x] **21.3 Docs, Automated Verification & GitHub Release (`v1.1.6`):** Bump version to `1.1.6`, update `blueprint.md` and `layout.md`, verify `GET /api/folder-size?deep=1` live, and push/tag `v1.1.6` on GitHub.

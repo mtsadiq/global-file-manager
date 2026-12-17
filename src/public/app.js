@@ -15,6 +15,7 @@ const state = {
   selectMode: false,
   panes: [],
   folderSizes: new Map(),
+  openFolderTotals: new Map(),
   activeTransfer: null
 };
 
@@ -183,7 +184,7 @@ async function init() {
     document.getElementById('hostStatus').textContent = `Online • ${state.server.hostname}`;
     const verEl = document.getElementById('footerAppVersion');
     const urlEl = document.getElementById('footerLanUrl');
-    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.5'}`;
+    if (verEl) verEl.textContent = `Global File Manager • v${state.server.version || '1.1.6'}`;
     if (urlEl) urlEl.textContent = state.server.url ? `Wi-Fi: ${state.server.url}` : '';
     const macNetBtn = document.getElementById('btnMacLocalNet');
     if (macNetBtn && state.server.platform === 'darwin') macNetBtn.style.display = 'inline-flex';
@@ -570,6 +571,50 @@ function clearPaneFolderSizes(machineId) {
   for (const key of Array.from(state.folderSizes.keys())) {
     if (key.startsWith(keyPrefix)) state.folderSizes.delete(key);
   }
+  for (const key of Array.from(state.openFolderTotals.keys())) {
+    if (key.startsWith(keyPrefix)) state.openFolderTotals.delete(key);
+  }
+}
+
+function formatOpenFolderTotals(info) {
+  if (!info) {
+    return { text: 'Calculating…', title: 'Calculating total folder size and file count...', loading: true };
+  }
+  const sizeStr = formatBytes(info.totalBytes) + (info.truncated ? '+' : '');
+  const countStr = typeof info.fileCount === 'number'
+    ? `${info.fileCount.toLocaleString()}${info.truncated ? '+' : ''} files`
+    : `${(info.itemCount || 0).toLocaleString()}${info.truncated ? '+' : ''} items`;
+  const folderNote = typeof info.folderCount === 'number'
+    ? ` and ${info.folderCount.toLocaleString()} subfolders`
+    : '';
+  return {
+    text: `${sizeStr} • ${countStr}`,
+    title: `${sizeStr} across ${countStr}${folderNote}`,
+    loading: false
+  };
+}
+
+async function fetchOpenFolderTotals(paneId, forceFresh = false) {
+  const pane = getPane(paneId);
+  if (!pane || pane.source === 'ftp' || !pane.parent || !pane.path) return;
+  const reqMachine = pane.machineId;
+  const reqPath = pane.path;
+  const cacheKey = `${reqMachine}:${reqPath}`;
+  if (!forceFresh && state.openFolderTotals.has(cacheKey)) return;
+  try {
+    const prefix = apiPrefix(reqMachine);
+    const res = await api(`${prefix}/api/folder-size?path=${encodeURIComponent(reqPath)}&deep=1${forceFresh ? '&fresh=1' : ''}`);
+    state.openFolderTotals.set(cacheKey, res);
+    const currentPane = getPane(paneId);
+    if (!currentPane || currentPane.machineId !== reqMachine || currentPane.path !== reqPath) return;
+    const badge = document.querySelector(`[data-pane-totals="${paneId}"]`);
+    if (badge) {
+      const fmt = formatOpenFolderTotals(res);
+      badge.textContent = fmt.text;
+      badge.title = fmt.title;
+      badge.classList.toggle('loading', fmt.loading);
+    }
+  } catch {}
 }
 
 async function loadPaneDirectory(paneId, forceFreshSizes = false, opts = {}) {
@@ -591,7 +636,10 @@ async function loadPaneDirectory(paneId, forceFreshSizes = false, opts = {}) {
     if (forceFreshSizes) clearPaneFolderSizes(pane.machineId);
     renderPanes();
     if (!opts.skipSave) scheduleSaveWorkspace();
-    if (pane.source !== 'ftp') fetchFolderSizesInBackground(paneId, pane.entries, forceFreshSizes);
+    if (pane.source !== 'ftp') {
+      fetchOpenFolderTotals(paneId, forceFreshSizes);
+      fetchFolderSizesInBackground(paneId, pane.entries, forceFreshSizes);
+    }
     return true;
   } catch (err) {
     if (!opts.silent) notify(`Pane ${paneId}: ${err.message}`, true);
@@ -769,6 +817,12 @@ function renderPanes() {
       return `<div class="ftab-wrap ${idx === p.activeTabIdx ? 'active' : ''}"><button type="button" class="ftab" title="${esc(t)}" onclick="switchPaneTab(${p.id}, ${idx})">${esc(short)}</button>${closeBtn}</div>`;
     }).join('') + `<button type="button" class="ftab-add" aria-label="New tab in Pane ${p.id}" title="Open new folder tab" onclick="addPaneTab(${p.id})">+</button>`;
 
+    let openTotalsHtml = '';
+    if (p.source !== 'ftp' && p.parent) {
+      const totalsFmt = formatOpenFolderTotals(state.openFolderTotals.get(`${p.machineId}:${p.path}`));
+      openTotalsHtml = `<span class="pane-folder-totals ${totalsFmt.loading ? 'loading' : ''}" data-pane-totals="${p.id}" title="${esc(totalsFmt.title)}">${esc(totalsFmt.text)}</span>`;
+    }
+
     // Filter + Sort entries
     const q = p.filter.trim().toLowerCase();
     const filtered = p.entries.filter(e => !q || e.name.toLowerCase().includes(q));
@@ -893,7 +947,7 @@ function renderPanes() {
         </div>
       </div>
       <div class="pane-row2">
-        <div class="folder-tabs">${tabsHtml}</div>
+        <div class="folder-tabs">${tabsHtml}${openTotalsHtml}</div>
         <div class="pane-path" title="${esc(p.path)}">${buildBreadcrumbsHtml(p.id, p.path)}</div>
       </div>
       <div class="pane-body">
@@ -1097,6 +1151,7 @@ async function handleEntryDblClick(paneId, entryPath) {
 
 async function refreshAllPanes() {
   state.folderSizes.clear();
+  state.openFolderTotals.clear();
   await Promise.all(state.panes.slice(0, state.layout).map(p => loadPaneDirectory(p.id, true)));
   notify('Refreshed all panes');
 }
@@ -1281,6 +1336,7 @@ function applyTransferProgressUpdate(p, opts = {}) {
 
     if (p.isRemote && isNewFinish) {
       state.folderSizes.clear();
+      state.openFolderTotals.clear();
       Promise.all(
         state.panes.slice(0, state.layout)
           .filter((pn) => pn.source === 'local')

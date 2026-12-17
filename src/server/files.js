@@ -20,6 +20,7 @@ import {
 const folderSizeCache = new Map();
 const CACHE_TTL_MS = 60_000;
 const MAX_WALK_ENTRIES = 25_000;
+const MAX_DEEP_WALK_ENTRIES = 250_000;
 
 export function clearFolderSizeCache() {
   folderSizeCache.clear();
@@ -49,15 +50,19 @@ function isLocalRequest(req) {
 /**
  * Computes folder size asynchronously with safety limits against huge OS trees or symlink loops.
  */
-async function computeFolderSize(dirPath, forceFresh = false) {
-  const cached = folderSizeCache.get(dirPath);
+async function computeFolderSize(dirPath, forceFresh = false, deep = false) {
+  const cacheKey = `${dirPath}:${deep ? 'deep' : 'fast'}`;
+  const cached = folderSizeCache.get(cacheKey);
   if (!forceFresh && cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return cached.data;
   }
 
   let totalBytes = 0;
+  let fileCount = 0;
+  let folderCount = 0;
   let itemCount = 0;
   let truncated = false;
+  const limit = deep ? MAX_DEEP_WALK_ENTRIES : MAX_WALK_ENTRIES;
   const stack = [dirPath];
 
   while (stack.length > 0) {
@@ -70,7 +75,7 @@ async function computeFolderSize(dirPath, forceFresh = false) {
     }
 
     for (const entry of dirEntries) {
-      if (itemCount >= MAX_WALK_ENTRIES) {
+      if (itemCount >= limit) {
         truncated = true;
         break;
       }
@@ -78,8 +83,10 @@ async function computeFolderSize(dirPath, forceFresh = false) {
       itemCount++;
       const full = path.join(current, entry.name);
       if (entry.isDirectory()) {
+        folderCount++;
         stack.push(full);
       } else {
+        fileCount++;
         try {
           const st = await fsp.stat(full);
           totalBytes += st.size;
@@ -91,8 +98,8 @@ async function computeFolderSize(dirPath, forceFresh = false) {
     if (truncated) break;
   }
 
-  const data = { path: dirPath, totalBytes, itemCount, truncated };
-  folderSizeCache.set(dirPath, { ts: Date.now(), data });
+  const data = { path: dirPath, totalBytes, fileCount, folderCount, itemCount, truncated };
+  folderSizeCache.set(cacheKey, { ts: Date.now(), data });
   return data;
 }
 
@@ -366,7 +373,7 @@ export function registerFileRoutes(app) {
       if (!st.isDirectory()) {
         return res.status(400).json({ error: 'Path is not a directory' });
       }
-      const result = await computeFolderSize(targetPath, req.query.fresh === '1');
+      const result = await computeFolderSize(targetPath, req.query.fresh === '1', req.query.deep === '1');
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err.message });

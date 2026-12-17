@@ -229,6 +229,23 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   padding: 3px 8px; font-size: 0.73rem; color: var(--text-dim); cursor: pointer;
 }
 .ftab-add:hover { color: var(--text); border-color: var(--primary-dim); }
+.pane-folder-totals {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--primary);
+  background: rgba(79, 195, 247, 0.12);
+  border: 1px solid rgba(79, 195, 247, 0.28);
+  border-radius: 6px;
+  padding: 2px 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.pane-folder-totals.loading {
+  color: var(--text-dim);
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.04);
+}
 .ftab-close {
   background: transparent; border: none; color: var(--text-dim); font-size: 0.7rem;
   cursor: pointer; padding: 3px 6px 3px 2px; line-height: 1;

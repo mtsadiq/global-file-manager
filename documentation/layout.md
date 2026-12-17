@@ -109,8 +109,9 @@ Clicking the **Global File Manager** icon in the Windows/Linux System Tray or ma
 
 ---
 
-## 6. Production UI Refinements (`v1.0.4`–`v1.1.5`)
-- **Sticky Bottom Status Bar (`#appFooter`):** Pinned at the bottom of both Workspace and Tools (8 Cards) views displaying `Global File Manager • v1.1.5` on the left and the live Wi-Fi URL (`Wi-Fi: http://<ip>:<port>`) on the right.
+## 6. Production UI Refinements (`v1.0.4`–`v1.1.6`)
+- **Sticky Bottom Status Bar (`#appFooter`):** Pinned at the bottom of both Workspace and Tools (8 Cards) views displaying `Global File Manager • v1.1.6` on the left and the live Wi-Fi URL (`Wi-Fi: http://<ip>:<port>`) on the right.
+- **Pane Top-Bar Opened Folder Totals (`.pane-folder-totals`):** Whenever a folder (non-drive-root) is opened in any pane, displays its recursive total size and file count (e.g., `41.7 GB • 50,333 files`) right next to the folder tabs / `+` button and refreshes automatically after transfers.
 - **Topbar Update Controls:** Includes a permanent **🔄 Updates** button next to `🔐 PIN & QR`, plus the contextual `⬆️ Update vX.Y.Z` badge when a newer GitHub release is detected.
 - **In-App Auto-Update Modal (`#updateModal`):** Features a live gradient download progress bar (`%`, MB downloaded, and download speed) alongside **🌐 Download in Browser** and **⬇️ Download & Install** buttons.
 - **Mirrored Dual-Bar Transfer Progress Toast (`#transferProgressToast`):** Appears in the bottom-right corner on **all participating computers** during Sync, Cross-Machine Copy/Move, and Local Copy/Move operations—showing machine names & direction (with an emerald remote accent on receiving machines), **Overall Progress** (overall `%`, `filesDone / totalFiles`, `bytesDone / totalBytes`, speed, and ETA), **Current File Progress**, and coarse screen-reader milestone announcements (`#transferSrAnnounce`).
